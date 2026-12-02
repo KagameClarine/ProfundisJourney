@@ -401,6 +401,11 @@ func _process(delta):
 				elif _held_check in ["Golden Conductor", "Crystal Hammer"]:
 					Sfx.play("hammer_swing")
 				
+				# --- TAMBAHKAN INI UNTUK EXPLOSIVE CROSSBOW ---
+				elif _held_check == "Explosive Crossbow":
+					Sfx.play("ballista_release") # Ganti dengan key SFX yang sesuai di sfx.gd
+				# ----------------------------------------------
+				
 				# PANGGIL SERANGAN
 				try_attack(get_global_mouse_position(), false)
 				
@@ -2643,13 +2648,16 @@ func spawn_arrow(start_pos: Vector2, target_pos: Vector2, damage: int, is_charge
 	elif weapon_name == "Marble Slingshot": arrow.color = Color(0.8, 0.8, 0.9)
 	elif weapon_name == "Explosive Crossbow": arrow.color = Color(1.0, 0.6, 0.1)
 	arrow.position = start_pos
+	arrow.set_meta("spawn_pos", start_pos)
 	arrow.z_index = 15
 	arrow.set_meta("velocity", (target_pos - start_pos).normalized() * 600.0)
 	arrow.set_meta("damage", damage)
 	arrow.set_meta("life_timer", 1.5)
 	arrow.set_meta("weapon", weapon_name)
 	arrow.set_meta("is_charged", is_charged)
+	arrow.set_meta("is_player_proj", true)
 	arrow.set_meta("hit_enemies", [])
+	arrow.set_meta("flight_time", 0.0) # ✅ INI KUNCI SAFE ZONE
 	if stun_duration > 0.0:
 		arrow.set_meta("stun_duration", stun_duration)
 	arrow.rotation = (target_pos - start_pos).angle()
@@ -2725,6 +2733,10 @@ func update_arrows(delta):
 			arrows.remove_at(i)
 			continue
 			
+		# ✅ TRACK FLIGHT TIME (Usia peluru)
+		var flight_time = arrow.get_meta("flight_time", 0.0) + delta
+		arrow.set_meta("flight_time", flight_time)
+		
 		var vel = arrow.get_meta("velocity")
 		arrow.position += vel * delta
 		arrow.rotation = vel.angle()
@@ -2774,13 +2786,10 @@ func update_arrows(delta):
 			if vel != Vector2.ZERO:
 				vel.y += 980.0 * delta
 				arrow.set_meta("velocity", vel)
-		elif arrow.get_meta("is_deflected", false): # <--- KUNCI PARABOLA PANAH
+		elif arrow.get_meta("is_deflected", false):
 			vel.y += 980.0 * delta
 			arrow.set_meta("velocity", vel)
 				
-		arrow.position += vel * delta
-		arrow.rotation = vel.angle()
-		
 		# --- CEK JARING JATUH & STICKY WEB ---
 		if arrow.get_meta("proj_type", "") in ["falling_web", "sticky_web"]:
 			# Cek tabrakan dengan player
@@ -2882,16 +2891,19 @@ func update_arrows(delta):
 				arrow.queue_free()
 				arrows.remove_at(i)
 				continue
+
 		else:
 			# --- PANAH PLAYER KENA MUSUH ---
 			var hit_enemy = false
 			var _hit_list = arrow.get_meta("hit_enemies", [])
 			for e in enemies:
-				if is_instance_valid(e) and arrow.position.distance_to(e.global_position) < 30:
-					
-					if e in _hit_list and arrow.get_meta("weapon", "") != "Ricochet Bow":
-						continue
-						
+				if not is_instance_valid(e): continue
+				if flight_time < 0.1: continue
+				if arrow.position.distance_to(e.global_position) >= 30: continue
+				
+				if e in _hit_list and arrow.get_meta("weapon", "") != "Ricochet Bow":
+					continue
+				
 				# --- BOUNTY BOW EFFECT ---
 				if arrow.get_meta("weapon", "") == "Bounty Bow":
 					e.set_meta("is_bountied", true)
@@ -2900,7 +2912,6 @@ func update_arrows(delta):
 				
 				# --- MARBLE SLINGSHOT: inline damage + SOAK + deflect shield ---
 				if arrow.get_meta("weapon", "") == "Marble Slingshot":
-					# Deflect cave_slime_boss shield (projectile mantul)
 					if e.get_meta("type") == "cave_slime_boss" and e.get_meta("armor_hp", 0) > 0:
 						var _sh_dmg = max(1, int(arrow.get_meta("damage") * 0.1))
 						e.set_meta("armor_hp", e.get_meta("armor_hp") - _sh_dmg)
@@ -2920,7 +2931,6 @@ func update_arrows(delta):
 						hit_enemy = false
 						break
 					
-					# Damage normal + armor soak cave_slime biasa
 					var _dmg_left = arrow.get_meta("damage")
 					if e.get_meta("type") == "cave_slime" and e.get_meta("armor_hp", 0) > 0:
 						var _armor = e.get_meta("armor_hp")
@@ -2947,41 +2957,28 @@ func update_arrows(delta):
 							if is_instance_valid(e):
 								e.queue_free()
 					
-					# SOAK: pellet destroy
 					hit_enemy = true
 					break
-				# -----------------------------------------------
-					
+				
 				# --- LOGIKA DEFLECT CAVE SLIME ---
 				if e.get_meta("type") == "cave_slime_boss" and e.get_meta("armor_hp", 0) > 0:
-					damage_enemy(e, int(arrow.get_meta("damage") * 0.1), false) # 90% DR
-					# Guard: kalau shield break dan boss mati, break loop
+					damage_enemy(e, int(arrow.get_meta("damage") * 0.1), false)
 					if not is_instance_valid(e) or e.is_queued_for_deletion():
 						hit_enemy = false
 						break
 					
-					# Pantulkan panah (Gaya Parabola)
 					arrow.set_meta("is_enemy_proj", true)
-					arrow.set_meta("is_deflected", true) # Penanda panah mantul
-					
-					# Arah pantulan: Ke arah player (X) dan mental ke atas (Y)
+					arrow.set_meta("is_deflected", true)
 					var reflect_dir = sign(clone_player.global_position.x - e.global_position.x)
 					if reflect_dir == 0: reflect_dir = 1
 					arrow.set_meta("velocity", Vector2(reflect_dir * 400.0, -500.0))
-					
-					arrow.set_meta("life_timer", 3.0) # Bertahan 3 detik
-					
-					# --- BIAR PANAH PANTUL LEBIH KELIHATAN ---
+					arrow.set_meta("life_timer", 3.0)
 					arrow.size = Vector2(24, 8)
-					arrow.color = Color(1.0, 0.2, 0.2) # Warna Merah Terang
-					arrow.z_index = 20 
-					# ------------------------------------------
-					
+					arrow.color = Color(1.0, 0.2, 0.2)
+					arrow.z_index = 20
 					show_floating_text("DEFLECTED!", e.global_position + Vector2(0, -50), Color.CYAN)
-					
-					hit_enemy = false # Jangan hancurkan panah
+					hit_enemy = false
 					break
-				# ----------------------------------
 				
 				# --- HEADHITTER HEAVY BOW: EXECUTION ---
 				var _hh_arrow_dmg = arrow.get_meta("damage")
@@ -2989,22 +2986,34 @@ func update_arrows(delta):
 					if e.get_meta("hp") < (e.get_meta("max_hp") * 0.3):
 						_hh_arrow_dmg = int(_hh_arrow_dmg * 1.5)
 						show_floating_text("EXECUTE!", e.global_position + Vector2(0, -60), Color.RED)
-						
+				
 				# --- MOURNING BOW: stun on hit ---
 				if arrow.has_meta("stun_duration") and arrow.get_meta("stun_duration") > 0.0:
 					e.set_meta("terrified_timer", arrow.get_meta("stun_duration"))
-					# --- TAMBAHKAN SFX WEB DI SINI (REUSE ASSET) ---
-					Sfx.play("web_hit") 
-					# -----------------------------------------------
+					Sfx.play("web_hit")
 					show_floating_text("STUNNED!", e.global_position + Vector2(0, -60), Color.CYAN)
 				
-				# --- EXPLOSIVE CROSSBOW: LANGSUNG MELEDAK SAAT KENA MUSUH ---
-				if arrow.get_meta("weapon", "") == "Explosive Crossbow":
-					Sfx.play("explosion_med")
-					trigger_crossbow_explosion(arrow.position, arrow.get_meta("damage"))
+				# --- STICKY CROSSBOW: GRAPPLE TO ENEMY (CHARGE ONLY) ---
+				if arrow.get_meta("weapon", "") == "Sticky Crossbow" and arrow.get_meta("is_charged", false):
+					e.set_meta("terrified_timer", 3.0) # Stun musuh 3 detik
+					show_floating_text("STUCK!", e.global_position + Vector2(0, -40), Color.GREEN)
+					
+					# Tarik player ke posisi musuh
+					clone_player.set_physics_process(false)
+					clone_player.velocity = Vector2.ZERO
+					var _pt = create_tween()
+					_pt.tween_property(clone_player, "global_position", e.global_position, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+					_pt.tween_callback(clone_player.set_physics_process.bind(true))
+					
+					hit_enemy = true
+					break # Hancurkan panah setelah grappling
+				# -------------------------------------------------------
+				
+				# --- EXPLOSIVE CROSSBOW: tandai hit, ledakan ditunda ke blok akhir ---
+				if arrow.get_meta("weapon", "") == "Explosive Crossbow" and arrow.get_meta("is_charged", false):
+					hit = true
 					hit_enemy = true
 					break
-				# -----------------------------------------------------------
 				
 				# --- RICOCHET BOW LOGIC ---
 				var _is_ricochet = false
@@ -3012,12 +3021,13 @@ func update_arrows(delta):
 					var _bounces = arrow.get_meta("bounce_count", 0)
 					if _bounces < 4 and randf() < 0.20:
 						var _nearest = null
-						var _min_dist = 128.0  # Range mantul maksimal 8 block
+						var _min_dist = 224.0 # 14 block * 16 pixel
 						for _other in enemies:
 							if not is_instance_valid(_other) or _other.is_queued_for_deletion(): continue
-							if _other in _hit_list: continue  # Jangan mantul ke musuh yang sudah kena
+							if _other in _hit_list: continue
+							if _other == e: continue
 							var _d = arrow.position.distance_to(_other.global_position)
-							if _d < _min_dist and _d > 10.0:
+							if _d < _min_dist:
 								_min_dist = _d
 								_nearest = _other
 						if _nearest != null:
@@ -3028,16 +3038,10 @@ func update_arrows(delta):
 							arrow.rotation = _dir.angle()
 							show_floating_text("RICOCHET!", arrow.position, Color.YELLOW)
 							_is_ricochet = true
-							# Tandai musuh saat ini sudah kena
 							_hit_list.append(e)
 							arrow.set_meta("hit_enemies", _hit_list)
 
-				# --- IRON BOW PIERCE SOUND ---
-				if arrow.get_meta("weapon", "") == "Iron Bow":
-					Sfx.play("pierce_ding")
-				# -----------------------------
-
-				# Panggil damage_enemy (ini otomatis menghitung kematian, exp, dan loot)
+				# Panggil damage_enemy
 				damage_enemy(e, _hh_arrow_dmg, false)
 				
 				# --- HEADHITTER KNOCKBACK ---
@@ -3055,50 +3059,67 @@ func update_arrows(delta):
 						bounty_bow_stacks = min(bounty_bow_stacks + 1, 5)
 						bounty_stack_timer = 7.0
 						show_floating_text("Bounty Stack: " + str(bounty_bow_stacks) + "/5", clone_player.global_position + Vector2(0, -60), Color.GOLD)
-				# ------------------------------
 				
 				if _is_ricochet:
 					hit_enemy = false
-					break # Panah tidak hancur, lanjut ke musuh berikutnya
-				else:
-					hit_enemy = true
 					break
+				else:
+					# --- IRON BOW PIERCE (10% chance saat charge) ---
+					var w_name = arrow.get_meta("weapon", "")
+					var was_charged = arrow.get_meta("is_charged", false)
+					if w_name == "Iron Bow" and was_charged and randf() < 0.10:
+						show_floating_text("PIERCE!", e.global_position + Vector2(0, -60), Color.CYAN)
+						Sfx.play("pierce_ding") # Pindahkan SFX ke sini
+						_hit_list.append(e)
+						arrow.set_meta("hit_enemies", _hit_list)
+						continue # <-- KUNCI: Lanjut ke musuh berikutnya, jangan dihapus!
+					# ------------------------------------------------
+					else:
+						hit_enemy = true
+						break
 			if hit_enemy:
-				# Explosive Crossbow sudah meledak di dalam loop musuh di atas
-				arrow.queue_free()
-				arrows.remove_at(i)
-				continue
+				# Explosive Crossbow charged: JANGAN despawn di sini, ledakan di blok akhir
+				if arrow.get_meta("weapon", "") == "Explosive Crossbow" and arrow.get_meta("is_charged", false):
+					pass
+				else:
+					arrow.queue_free()
+					arrows.remove_at(i)
+					continue
 		
 		# --- PANAH KENA DINDING ---
 		var hit_wall = false
-		var pierce = arrow.get_meta("pierce_wall", false) # Cek tembus tembok
+		var pierce = arrow.get_meta("pierce_wall", false)
 		
-		if not pierce: # Jika tidak tembus, cek tabrakan dinding
-			var space_state = get_world_2d().direct_space_state
-			var query = PhysicsPointQueryParameters2D.new()
-			query.position = arrow.position
-			query.collide_with_bodies = true
-			
-			# --- FIX KRUSIAL: Abaikan collision player sendiri ---
-			# Tanpa ini, panah akan mendeteksi badan player saat baru spawn dan langsung meledak "di tempat"!
-			if is_instance_valid(clone_player):
-				query.exclude = [clone_player.get_rid()]
-			# ----------------------------------------------------
-			
-			var result = space_state.intersect_point(query)
-			
-			for r in result:
-				if r.collider is StaticBody2D:
-					hit_wall = true
-					break
+		if not pierce:
+			# ✅ FIX: Jangan cek tabrakan dinding jika peluru baru saja ditembak (< 0.1 detik)
+			# Ini mencegah peluru mendeteksi lantai di bawah player sebagai "dinding" di frame pertama
+			if flight_time >= 0.1:
+				var space_state = get_world_2d().direct_space_state
+				var query = PhysicsPointQueryParameters2D.new()
+				query.position = arrow.position
+				query.collide_with_bodies = true
+				
+				if is_instance_valid(clone_player):
+					query.exclude = [clone_player.get_rid()]
+				
+				var result = space_state.intersect_point(query)
+				
+				for r in result:
+					if r.collider is StaticBody2D:
+						# Grace 3 block (48px): abaikan dinding dekat spawn, cegah ledak di kaki
+						if arrow.has_meta("spawn_pos") and arrow.position.distance_to(arrow.get_meta("spawn_pos")) < 48.0:
+							continue
+						hit_wall = true
+						break
 		
-		# --- STICKY CROSSBOW WALL PULL ---
-		if hit_wall and arrow.get_meta("weapon", "") == "Sticky Crossbow":
+		# --- STICKY CROSSBOW WALL PULL (CHARGE ONLY) ---
+		if hit_wall and arrow.get_meta("weapon", "") == "Sticky Crossbow" and arrow.get_meta("is_charged", false):
 			clone_player.set_physics_process(false)
 			clone_player.velocity = Vector2.ZERO
 			var _pt = create_tween()
 			_pt.tween_property(clone_player, "global_position", arrow.position, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 			_pt.tween_callback(clone_player.set_physics_process.bind(true))
+		# ------------------------------------------------
 		
 		# --- LOGIKA AOE BOULDER (LEDAKAN BATU) ---
 		if hit_wall and arrow.get_meta("proj_type", "") == "boulder":
@@ -3138,12 +3159,10 @@ func update_arrows(delta):
 		var life_timer = arrow.get_meta("life_timer", 1.5) - delta
 		arrow.set_meta("life_timer", life_timer)
 		
-		if hit_wall or life_timer <= 0:
-			# --- EXPLOSIVE CROSSBOW AoE on wall / lifetime ---
-			if arrow.get_meta("weapon", "") == "Explosive Crossbow":
-				# --- TAMBAHKAN SFX LEDAKAN DI SINI ---
+		if hit or hit_wall or life_timer <= 0:
+			# --- EXPLOSIVE CROSSBOW AoE (kena musuh ATAU dinding ATAU habis umur) ---
+			if arrow.get_meta("weapon", "") == "Explosive Crossbow" and arrow.get_meta("is_charged", false):
 				Sfx.play("explosion_med")
-				# -------------------------------------
 				trigger_crossbow_explosion(arrow.position, arrow.get_meta("damage"))
 			arrow.queue_free()
 			arrows.remove_at(i)
