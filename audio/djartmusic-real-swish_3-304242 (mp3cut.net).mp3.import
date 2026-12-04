@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://60ckxwdl83h"
+path="res://.godot/imported/djartmusic-real-swish_3-304242 (mp3cut.net).mp3-37279e968bd1f57bec54a08e118aa058.mp3str"
+
+[deps]
+
+source_file="res://audio/djartmusic-real-swish_3-304242 (mp3cut.net).mp3"
+dest_files=["res://.godot/imported/djartmusic-real-swish_3-304242 (mp3cut.net).mp3-37279e968bd1f57bec54a08e118aa058.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4
