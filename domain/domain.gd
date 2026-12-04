@@ -293,6 +293,17 @@ func _process(delta):
 		swarmid_use_timer = move_toward(swarmid_use_timer, 0, delta * 2.0)
 	
 	if hammer_charging: hammer_charge_timer += delta
+		# --- BOW CHARGE TIMER ---
+	if is_charging_bow:
+		bow_charge_timer += delta
+		# Opsional: tampilkan progress charge
+		var charge_pct = int((bow_charge_timer / 0.7) * 100)
+		if charge_pct <= 100:
+			ui_label.text = "Charging... " + str(charge_pct) + "%"
+	else:
+		if ui_label and "Charging" in ui_label.text:
+			ui_label.text = "(Press [E] to leave)"
+	# ------------------------------------------------
 	if stormjade_charging: stormjade_charge_timer += delta
 	
 	if conductor_charging:
@@ -2887,7 +2898,7 @@ func update_arrows(delta):
 				if not is_instance_valid(e): continue
 				if arrow.position.distance_to(e.global_position) >= 30: continue
 				
-				if e in _hit_list and arrow.get_meta("weapon", "") != "Ricochet Bow":
+				if e in _hit_list:
 					continue
 				
 				# --- BOUNTY BOW EFFECT ---
@@ -3004,11 +3015,11 @@ func update_arrows(delta):
 					var _bounces = arrow.get_meta("bounce_count", 0)
 					if _bounces < 4 and randf() < 0.20:
 						var _nearest = null
-						var _min_dist = 224.0 # 14 block * 16 pixel
+						var _min_dist = 160.0 # 10 block * 16 pixel = 160 pixel
 						for _other in enemies:
 							if not is_instance_valid(_other) or _other.is_queued_for_deletion(): continue
 							if _other in _hit_list: continue
-							if _other == e: continue
+							if _other == e: continue # Jangan cari diri sendiri
 							var _d = arrow.position.distance_to(_other.global_position)
 							if _d < _min_dist:
 								_min_dist = _d
@@ -3018,13 +3029,14 @@ func update_arrows(delta):
 							var _dir = (_nearest.global_position - arrow.position).normalized()
 							arrow.set_meta("velocity", _dir * 600.0)
 							arrow.set_meta("life_timer", 1.5)
+							arrow.set_meta("pierce_wall", true) # ✅ KUNCI: Tembus tembok ke target
 							arrow.rotation = _dir.angle()
 							show_floating_text("RICOCHET!", arrow.position, Color.YELLOW)
 							_is_ricochet = true
 							_hit_list.append(e)
 							arrow.set_meta("hit_enemies", _hit_list)
 
-				# Panggil damage_enemy
+				# Panggil damage_enemy (Musuh yang ditabrak tetap kena damage)
 				damage_enemy(e, _hh_arrow_dmg, false)
 				
 				# --- HEADHITTER KNOCKBACK ---
@@ -3045,7 +3057,7 @@ func update_arrows(delta):
 				
 				if _is_ricochet:
 					hit_enemy = false
-					break
+					break # Keluar dari loop, panah tidak hancur dan lanjut terbang
 				else:
 					# --- IRON BOW PIERCE (10% chance saat charge) ---
 					var w_name = arrow.get_meta("weapon", "")
