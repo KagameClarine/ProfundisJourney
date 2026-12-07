@@ -385,13 +385,11 @@ func _process(delta):
 				
 			# 2. Logika Serang (Sword, Bow, dll)
 			elif w_type != "":
-				# --- SFX BASIC SHOT RANGE (HANYA MINIGUN & STAFF) ---
+				# --- SFX BASIC SHOT RANGE (HANYA MINIGUN) ---
 				if _held_check == "Crystal Minigun":
 					Sfx.play("minigun_shot")
-				elif _held_check == "Heretic Staff":
-					Sfx.play("magic_beam")
-				# Bow SFX dipindahkan ke dalam try_attack agar tidak hantu
-				# ----------------------------------------------------
+				# Heretic Staff SFX dipindahkan ke dalam try_attack agar tidak hantu
+				# ---------------------------------------------
 				# Tebasan Ringan
 				if _held_check in ["Wooden Sword", "Menacing Dagger", "Revenger Crystallinum"]:
 					Sfx.play("melee_slash_light")
@@ -2100,22 +2098,13 @@ func _input(event: InputEvent) -> void:
 				# Kirim status ke try_attack (SFX sudah diurus di dalam try_attack)
 				if attack_cooldown <= 0:
 					try_attack(get_global_mouse_position(), is_fully_charged)
-				
-				bow_charge_timer = 0.0 # <--- TAMBAHKAN INI (Reset saat lepas/cancel)
-				
-				# --- SFX CHARGE RELEASE ---
-				if held == "Explosive Crossbow":
-					Sfx.play("firecracker_launch")
-				elif held == "Headhitter Heavy Bow":
-					Sfx.play("ballista_release")
-				elif held == "Marble Slingshot":
-					Sfx.play("slingshot_flick")
 				else:
-					Sfx.play("arrow_release_std")
-				# --------------------------
+					# --- TAMBAHKAN INI: BERITAHU PLAYER SEDANG RELOAD ---
+					show_floating_text("RELOADING!", clone_player.global_position, Color.RED)
+					# ----------------------------------------------------
 				
-				if attack_cooldown <= 0:
-					try_attack(get_global_mouse_position(), true)
+				bow_charge_timer = 0.0
+				# SFX sudah diurus di dalam try_attack, jangan dipanggil di sini!
 			
 			# --- CRYSTAL HAMMER: charge release ---
 			if held == "Crystal Hammer" and hammer_charging:
@@ -2375,6 +2364,11 @@ func try_attack(mouse_world_pos, is_charged):
 			attack_cooldown = 0.5
 			return true
 		player_mana -= mana_cost
+		
+		# --- TAMBAHKAN SFX DI SINI (HANYA BUNYI KALAU MANA CUKUP) ---
+		Sfx.play("magic_beam")
+		# -----------------------------------------------------------
+		
 		attack_cooldown = item_stats.get("attack_speed", 1.2) / main_ref.buff_atk_speed_mult
 		
 		# Cari musuh terdekat di dekat kursor (dalam range)
@@ -2938,6 +2932,13 @@ func update_arrows(delta):
 					if _dmg_left > 0:
 						var _hp = e.get_meta("hp") - _dmg_left
 						e.set_meta("hp", _hp)
+						
+						# --- TAMBAHKAN 3 BARIS INI (SUARA MUSUH KENA HIT) ---
+						var _cached_type = e.get_meta("type")
+						var _ename = _cached_type.to_lower().replace("_boss", "")
+						Sfx.play(_ename + "_hurt")
+						# ---------------------------------------------------
+						
 						var _bar = e.get_meta("hp_bar", null)
 						if _bar: _bar.size.x = 30.0 * (float(max(_hp, 0)) / e.get_meta("max_hp"))
 						if "boss" in e.get_meta("type") and is_instance_valid(boss_bar):
@@ -2945,6 +2946,12 @@ func update_arrows(delta):
 						show_floating_text(str(_dmg_left), e.global_position + Vector2(randf_range(-20, 20), -30 - randf_range(0, 15)), Color.CYAN)
 						if _hp <= 0:
 							var _ct = e.get_meta("type")
+							
+							# --- TAMBAHKAN 2 BARIS INI (SUARA KEMATIAN) ---
+							var _mname = _ct.to_lower().replace("_boss", "")
+							Sfx.play(_mname + "_die")
+							# ------------------------------------------------
+						
 							if "boss" in _ct:
 								show_floating_text("BOSS DEFEATED!", e.global_position + Vector2(0, -60), Color.GOLD)
 								if is_instance_valid(boss_ui): boss_ui.visible = false
@@ -3015,13 +3022,12 @@ func update_arrows(delta):
 					var _bounces = arrow.get_meta("bounce_count", 0)
 					if _bounces < 4 and randf() < 0.20:
 						var _nearest = null
-						var _min_dist = 160.0 # 10 block * 16 pixel = 160 pixel
+						var _min_dist = 128.0  # Range mantul maksimal 8 block
 						for _other in enemies:
 							if not is_instance_valid(_other) or _other.is_queued_for_deletion(): continue
-							if _other in _hit_list: continue
-							if _other == e: continue # Jangan cari diri sendiri
+							if _other in _hit_list: continue  # Jangan mantul ke musuh yang sudah kena
 							var _d = arrow.position.distance_to(_other.global_position)
-							if _d < _min_dist:
+							if _d < _min_dist and _d > 10.0:
 								_min_dist = _d
 								_nearest = _other
 						if _nearest != null:
@@ -3029,10 +3035,15 @@ func update_arrows(delta):
 							var _dir = (_nearest.global_position - arrow.position).normalized()
 							arrow.set_meta("velocity", _dir * 600.0)
 							arrow.set_meta("life_timer", 1.5)
-							arrow.set_meta("pierce_wall", true) # ✅ KUNCI: Tembus tembok ke target
 							arrow.rotation = _dir.angle()
+							
+							# --- TAMBAHKAN SFX MANTUL DI SINI ---
+							Sfx.play("pierce_ding") # Atau ganti "ricochet_bounce" kalau nanti cari suara baru
+							# ------------------------------------
+							
 							show_floating_text("RICOCHET!", arrow.position, Color.YELLOW)
 							_is_ricochet = true
+							# Tandai musuh saat ini sudah kena
 							_hit_list.append(e)
 							arrow.set_meta("hit_enemies", _hit_list)
 

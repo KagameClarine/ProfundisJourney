@@ -117,10 +117,10 @@ func _ready():
 		_sounds["heavy_sword"] = load("res://audio/sfx_heavy_sword.mp3")
 	if ResourceLoader.exists("res://audio/sfx_hammer_swing.mp3"):
 		_sounds["hammer_swing"] = load("res://audio/sfx_hammer_swing.mp3")
-	if ResourceLoader.exists("res://audio/sfx_laser_cast.mp3"):
-		_sounds["laser_cast"] = load("res://audio/sfx_laser_cast.mp3")
-	if ResourceLoader.exists("res://audio/sfx_drill_idle.mp3"):
-		_sounds["drill_idle"] = load("res://audio/sfx_drill_idle.mp3")
+	if ResourceLoader.exists("res://audio/sfx_laser_cast.ogg"):
+		_sounds["laser_cast"] = load("res://audio/sfx_laser_cast.ogg")
+	if ResourceLoader.exists("res://audio/sfx_drill_idle.ogg"):
+		_sounds["drill_idle"] = load("res://audio/sfx_drill_idle.ogg")
 	if ResourceLoader.exists("res://audio/sfx_machine_exhausted.mp3"):
 		_sounds["machine_exhausted"] = load("res://audio/sfx_machine_exhausted.mp3")
 	# -------------------------------------------
