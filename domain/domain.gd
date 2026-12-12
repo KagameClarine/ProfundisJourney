@@ -7,6 +7,7 @@ var domain_name: String = ""
 var boss_type: String = ""
 var main_ref: Node = null
 
+var player_melee: Node = null
 var player_hp: int = 100
 var domain_gold: int = 0
 var player_mana: float = 100.0
@@ -78,29 +79,10 @@ var player_stun_timer = 0.0   # <--- TAMBAHKAN INI
 var player_slow_timer = 0.0
 var target_block_node = null
 var mine_timer = 0.0
-var sword_combo: int = 0
-var galahad_stacks: int = 0
-var galahad_parry_active: bool = false
-var galahad_parry_cd: float = 0.0
 var minigun_shot_count: int = 0
 var crystal_armor_stacks = 0
 var crystal_armor_timer = 0.0
-# --- MELEE BLUEPRINT PASSIVES ---
-var sgs_hit_counter = 0            # Silver Gray Sword
-var sgs_accelerate_stacks = 0
-var revenger_target = null         # Revenger Crystallinum
-var revenger_stacks = 0
-var revenger_timer = 0.0
-var conductor_charge_timer = 0.0   # Golden Conductor
-var conductor_charging = false
-var conductor_tick_timer = 0.0
-var stormjade_charge_timer = 0.0   # Stormjade Cutter
-var stormjade_charging = false
-var hammer_charge_timer = 0.0      # Crystal Hammer
-var hammer_charging = false
 # TARUH DI SINI BERSAMAAN DENGAN VARIABEL LAIN
-var chainsaw_use_timer = 0.0
-var chainsaw_exhausted_timer = 0.0
 var minigun_fire_timer = 0.0
 var minigun_exhausted_timer = 0.0
 # --- ARMOR BLUEPRINT PASSIVES ---
@@ -140,7 +122,6 @@ func _ready() -> void:
 	laser_player = AudioStreamPlayer.new()
 	laser_player.bus = "Master"
 	add_child(laser_player)
-	
 	# ---------------------------------------------------------------
 	
 	bikin_hud_domain()
@@ -148,7 +129,15 @@ func _ready() -> void:
 	bikin_ui_inventory()
 	bikin_ui_character()
 	bikin_arena()
+	
+	# 1. BUAT CLONE PLAYER DULU
 	bikin_player_clone()
+	
+	# 2. BARU SETUP PLAYER MELEE SETELAH CLONE_PLAYER ADA
+	player_melee = preload("res://player_melee.gd").new()
+	clone_player.add_child(player_melee)
+	player_melee.setup(self)
+	
 	bikin_efek_retak()
 	spawn_domain_minions()
 	
@@ -157,71 +146,43 @@ func _ready() -> void:
 func _process(delta):
 	if is_player_dead or is_transitioning: return
 	_update_pneumatic_bombs_domain(delta)
+	
 	if is_instance_valid(_magic_beam_line) and Global.hotbar_items[main_ref.selected_hotbar_index] != "Magic Pickaxe":
 		_magic_beam_line.queue_free()
 		_magic_beam_line = null
-	if galahad_parry_cd > 0: galahad_parry_cd -= delta
+		
 	if is_player_dead: return
 	
 	# =========================================================================
-	# 1. LOGIKA SFX MESIN CONTINUOUS (WAJIB DI LEVEL PALING ATAS _process)
-	# Kode ini dibaca SETIAP FRAME, terlepas dari apakah mouse sedang diklik atau tidak.
+	# 1. LOGIKA SFX MESIN CONTINUOUS (MINING/TOOLS) - TETAP DI SINI
 	var held_item = Global.hotbar_items[main_ref.selected_hotbar_index]
 	var is_mouse_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	
-	if held_item == "Maniacal Chainsaw" and chainsaw_exhausted_timer <= 0 and is_mouse_held:
-		if not chainsaw_player.playing:
-			chainsaw_player.stream = load("res://audio/sfx_chainsaw_idle.ogg")
-			chainsaw_player.stream.loop = true
-			chainsaw_player.play()
-			
-	elif held_item == "Magic Pickaxe" and is_mouse_held:
+				
+	if held_item == "Magic Pickaxe" and is_mouse_held:
 		if not laser_player.playing:
-			laser_player.stream = load("res://audio/sfx_laser_cast.ogg")
-			laser_player.stream.loop = true
-			laser_player.play()
-			
+			var stream = load("res://audio/sfx_laser_cast.ogg")
+			if stream != null:
+				laser_player.stream = stream
+				laser_player.stream.loop = true
+				laser_player.play()
+				
 	elif held_item == "Swarmid Drill" and swarmid_exhausted_timer <= 0 and is_mouse_held:
 		if not drill_player.playing:
-			drill_player.stream = load("res://audio/sfx_drill_idle.ogg")
-			drill_player.stream.loop = true
-			drill_player.play()
-			
+			var stream = load("res://audio/sfx_drill_idle.ogg")
+			if stream != null:
+				drill_player.stream = stream
+				drill_player.stream.loop = true
+				drill_player.play()
 	else:
-		# INI KUNCINYA: Jika TIDAK memenuhi syarat di atas (lepas klik / ganti senjata / exhausted), MATIKAN PAKSA!
-		if chainsaw_player.playing: 
-			chainsaw_player.stop()
-		if laser_player.playing: 
-			laser_player.stop()
-		if drill_player.playing: 
-			drill_player.stop()
+		if chainsaw_player.playing: chainsaw_player.stop()
+		if laser_player.playing: laser_player.stop()
+		if drill_player.playing: drill_player.stop()
 	# =========================================================================
 	
 	# =========================================================================
-	# 2. LOGIKA SFX CHARGE SENJATA (SEKALI PLAY SAAT MULAI CHARGE)
-	var is_right_click_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-	
-	# --- SFX LISTRIK GOLDEN CONDUCTOR (TIAP 0.3 DETIK SAAT FULL CHARGE) ---
-	if held_item == "Golden Conductor" and conductor_charging and conductor_charge_timer >= 3.0:
-		if not has_meta("elec_timer"): set_meta("elec_timer", 0.0)
-		var _et = get_meta("elec_timer") + delta
-		if _et >= 0.3:
-			Sfx.play("conductor_electric")
-			_et = 0.0
-		set_meta("elec_timer", _et)
-	else:
-		if has_meta("elec_timer"): remove_meta("elec_timer")
-	
-	# Golden Conductor Electric - Loop tiap 0.3 detik saat FULL CHARGE
-	if held_item == "Golden Conductor" and conductor_charging and conductor_charge_timer >= 3.0:
-		if not has_meta("elec_timer"): set_meta("elec_timer", 0.0)
-		var _et = get_meta("elec_timer") + delta
-		if _et >= 0.3:
-			Sfx.play("conductor_electric")
-			_et = 0.0
-		set_meta("elec_timer", _et)
-	else:
-		remove_meta("elec_timer")
+	# 2. DELEGASI SEMUA TIMER & LOGIKA MELEE KE player_melee.gd
+	if is_instance_valid(player_melee):
+		player_melee.update_timers(delta)
 	# =========================================================================
 	
 	# --- LOGIKA STUN & PETRIFY ---
@@ -268,19 +229,13 @@ func _process(delta):
 	if damage_cooldown > 0:
 		damage_cooldown -= delta
 		
-	# --- TIMER RESET SENJATA SAAT TIDAK DIPAKAI ---
+	# --- TIMER RESET SENJATA SAAT TIDAK DIPAKAI (MINING/RANGE) ---
 	var _current_held = Global.hotbar_items[main_ref.selected_hotbar_index]
 	if _current_held != "Crystal Minigun":
 		minigun_fire_timer = move_toward(minigun_fire_timer, 0, delta)
-	if _current_held != "Maniacal Chainsaw":
-		chainsaw_use_timer = move_toward(chainsaw_use_timer, 0, delta)
 	
-	if minigun_exhausted_timer > 0:
-		minigun_exhausted_timer -= delta
-	if chainsaw_exhausted_timer > 0:
-		chainsaw_exhausted_timer -= delta
-	if swarmid_exhausted_timer > 0:
-		swarmid_exhausted_timer -= delta
+	if minigun_exhausted_timer > 0: minigun_exhausted_timer -= delta
+	if swarmid_exhausted_timer > 0: swarmid_exhausted_timer -= delta
 		
 	if _current_held == "Swarmid Drill" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and swarmid_exhausted_timer <= 0:
 		swarmid_use_timer += delta
@@ -292,137 +247,88 @@ func _process(delta):
 	elif _current_held != "Swarmid Drill" or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		swarmid_use_timer = move_toward(swarmid_use_timer, 0, delta * 2.0)
 	
-	if hammer_charging: hammer_charge_timer += delta
-		# --- BOW CHARGE TIMER ---
+	# --- BOW CHARGE TIMER (TETAP DI SINI, BELUM ADA player_range.gd) ---
 	if is_charging_bow:
 		bow_charge_timer += delta
-		# Opsional: tampilkan progress charge
-		var charge_pct = int((bow_charge_timer / 0.7) * 100)
-		if charge_pct <= 100:
+		var charge_pct = min(100, int((bow_charge_timer / 0.5) * 100))
+		if is_instance_valid(ui_label):
 			ui_label.text = "Charging... " + str(charge_pct) + "%"
 	else:
-		if ui_label and "Charging" in ui_label.text:
+		if is_instance_valid(ui_label) and "Charging" in ui_label.text:
 			ui_label.text = "(Press [E] to leave)"
-	# ------------------------------------------------
-	if stormjade_charging: stormjade_charge_timer += delta
-	
-	if conductor_charging:
-		conductor_charge_timer += delta
-		conductor_tick_timer += delta
-		if conductor_tick_timer >= 0.5:
-			conductor_tick_timer = 0.0
-			var _tick_dmg = int(54 * 0.05)
-			for _e in enemies.duplicate():
-				if is_instance_valid(_e) and clone_player.global_position.distance_to(_e.global_position) < 64.0:
-					var _cached_type = _e.get_meta("type")
-					var _hp = _e.get_meta("hp") - _tick_dmg
-					_e.set_meta("hp", _hp)
-					var _bar = _e.get_meta("hp_bar", null)
-					if _bar: _bar.size.x = 30.0 * (float(max(_hp,0)) / _e.get_meta("max_hp"))
-					show_floating_text(str(_tick_dmg), _e.global_position + Vector2(0, -40), Color.YELLOW)
-					if _hp <= 0:
-						var _ename = _cached_type.to_lower().replace("_boss", "")
-						Sfx.play(_ename + "_die")
-						if "boss" in _cached_type:
-							if is_instance_valid(boss_ui): boss_ui.visible = false
-							is_boss_defeated = true
-							spawn_boss_chest()
-						enemies.erase(_e)
-						_e.queue_free()
+	# -------------------------------------------------------------------
 	
 	# Klik Kiri (Attack / Mine / Place Block)
 	if not is_inventory_open and not is_char_open and attack_cooldown <= 0 and player_stun_timer <= 0 and not deep_cave_active:
+		# 1. DEKLARASI VARIABEL SEKALI SAJA DI SINI (Anti-Error)
 		var _held_check = Global.hotbar_items[main_ref.selected_hotbar_index]
+		var _weapon_uuid = Global.hotbar_uuids[main_ref.selected_hotbar_index]
+		var _item_stats = Global.get_effective_stats(_held_check, main_ref.item_data.get(_held_check, {}), _weapon_uuid)
+		var _w_type = _item_stats.get("weapon_type", "")
 		
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			var w_type = main_ref.item_data.get(_held_check, {}).get("weapon_type", "")
-			var tile_id = main_ref.item_data.get(_held_check, {}).get("tile", -1)
+		# 2. LOGIKA SERANGAN MELEE (DISPATCHER KE PLAYER_MELEE)
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and damage_cooldown <= 0:
+			if _w_type in ["Physical Damage", "Elemental Damage", "Magic Damage"] or _held_check == "Fist":
+				if is_instance_valid(player_melee):
+					player_melee.try_melee_attack(get_global_mouse_position(), _held_check, _item_stats)
+		# -----------------------------------------------------------
 			
-			# --- RADIANCE SCEPTER ---
-			if _held_check == "Radiance Scepter" and attack_cooldown <= 0:
-				var _item_stats = Global.get_effective_stats(_held_check, main_ref.item_data.get(_held_check, {}))
-				var _mana_cost = _item_stats.get("mana_cost", 25)
-				if player_mana >= _mana_cost:
-					player_mana -= _mana_cost
+		# 3. RADIANCE SCEPTER (Pakai _item_stats yang sudah dideklarasikan di atas)
+		if _held_check == "Radiance Scepter" and attack_cooldown <= 0:
+			var _mana_cost = _item_stats.get("mana_cost", 25)
+			if player_mana >= _mana_cost:
+				player_mana -= _mana_cost
+				Sfx.play("heal_cast")
+				
+				var _heal = _item_stats.get("heal_amount", 12)
+				var _lv = Global.get_item_level("Radiance Scepter")
+				if _lv > 1:
+					_heal = int(_heal * (1.0 + 0.1 * (_lv - 1)))
+				player_hp = min(player_hp + _heal, main_ref.max_hp)
+				attack_cooldown = _item_stats.get("attack_speed", 1.5) / main_ref.buff_atk_speed_mult
 					
-					# --- TAMBAHKAN SFX DI SINI ---
-					Sfx.play("heal_cast")
-					# ---------------------------
-					
-					var _heal = _item_stats.get("heal_amount", 12)
-					var _lv = Global.get_item_level("Radiance Scepter")
-					if _lv > 1:
-						_heal = int(_heal * (1.0 + 0.1 * (_lv - 1)))
-					player_hp = min(player_hp + _heal, main_ref.max_hp)
-					attack_cooldown = _item_stats.get("attack_speed", 1.5) / main_ref.buff_atk_speed_mult
-						
-					show_floating_text("+" + str(_heal) + " HP", clone_player.global_position + Vector2(0, -40), Color.GREEN)
-					var _heal_fx = ColorRect.new()
-					_heal_fx.size = Vector2(60, 60)
-					_heal_fx.position = clone_player.global_position - Vector2(30, 30)
-					_heal_fx.color = Color(1.0, 0.9, 0.5, 0.6)
-					_heal_fx.z_index = 15
-					add_child(_heal_fx)
-					var _ht = create_tween()
-					_ht.tween_property(_heal_fx, "scale", Vector2(1.8, 1.8), 0.3)
-					_ht.parallel().tween_property(_heal_fx, "modulate:a", 0.0, 0.3)
-					_ht.tween_callback(_heal_fx.queue_free)
-					update_hud()
-				else:
-					show_floating_text("Not enough Mana!", clone_player.global_position, Color.BLUE)
-					attack_cooldown = 0.5
+				show_floating_text("+" + str(_heal) + " HP", clone_player.global_position + Vector2(0, -40), Color.GREEN)
+				var _heal_fx = ColorRect.new()
+				_heal_fx.size = Vector2(60, 60)
+				_heal_fx.position = clone_player.global_position - Vector2(30, 30)
+				_heal_fx.color = Color(1.0, 0.9, 0.5, 0.6)
+				_heal_fx.z_index = 15
+				add_child(_heal_fx)
+				var _ht = create_tween()
+				_ht.tween_property(_heal_fx, "scale", Vector2(1.8, 1.8), 0.3)
+				_ht.parallel().tween_property(_heal_fx, "modulate:a", 0.0, 0.3)
+				_ht.tween_callback(_heal_fx.queue_free)
+				update_hud()
+			else:
+				show_floating_text("Not enough Mana!", clone_player.global_position, Color.BLUE)
+				attack_cooldown = 0.5
+		
+		# 4. Logika Nambang (Pickaxe)
+		if _held_check in ["Stone Pickaxe", "Iron Pickaxe", "Swarmid Drill", "Bonecrusher", "Pneumatic Drill"]:
+			if _held_check == "Swarmid Drill" and swarmid_exhausted_timer > 0:
+				show_floating_text("EXHAUSTED!", clone_player.global_position, Color.RED)
+				target_block_node = null
+				if is_instance_valid(crack_sprite): crack_sprite.visible = false
+			else:
+				try_mine_block(get_global_mouse_position(), _held_check, delta)
+		elif _held_check == "Magic Pickaxe":
+			_handle_magic_pickaxe_domain(get_global_mouse_position(), delta)
 			
-			# 1. Logika Nambang (Pickaxe)
-			if _held_check in ["Stone Pickaxe", "Iron Pickaxe", "Swarmid Drill", "Bonecrusher", "Pneumatic Drill"]:
-				if _held_check == "Swarmid Drill" and swarmid_exhausted_timer > 0:
-					show_floating_text("EXHAUSTED!", clone_player.global_position, Color.RED)
-					target_block_node = null
-					if is_instance_valid(crack_sprite): crack_sprite.visible = false
-				else:
-					try_mine_block(get_global_mouse_position(), _held_check, delta)
-			elif _held_check == "Magic Pickaxe":
-				_handle_magic_pickaxe_domain(get_global_mouse_position(), delta)
-				
-			# 2. Logika Serang (Sword, Bow, dll)
-			elif w_type != "":
-				# --- SFX BASIC SHOT RANGE (HANYA MINIGUN) ---
-				if _held_check == "Crystal Minigun":
-					Sfx.play("minigun_shot")
-				# Heretic Staff SFX dipindahkan ke dalam try_attack agar tidak hantu
-				# ---------------------------------------------
-				# Tebasan Ringan
-				if _held_check in ["Wooden Sword", "Menacing Dagger", "Revenger Crystallinum"]:
-					Sfx.play("melee_slash_light")
-				# Tebasan Standar
-				elif _held_check in ["Iron Sword", "Silver Gray Sword", "Stormjade Cutter"]:
-					Sfx.play("melee_slash_standard")
-				# Magic Sword (Sharding)
-				elif _held_check == "Sharding Sword":
-					Sfx.play("magic_sword")
-				# Heavy Sword (Galahad)
-				elif _held_check == "Galahad Chimelin":
-					Sfx.play("heavy_sword")
-				# Hammer Swing
-				elif _held_check in ["Golden Conductor", "Crystal Hammer"]:
-					Sfx.play("hammer_swing")
-				
-				# --- TAMBAHKAN INI UNTUK EXPLOSIVE CROSSBOW ---
-				elif _held_check == "Explosive Crossbow":
-					Sfx.play("ballista_release") # Ganti dengan key SFX yang sesuai di sfx.gd
-				# ----------------------------------------------
-				
-				# PANGGIL SERANGAN
-				try_attack(get_global_mouse_position(), false)
-				
-			# 3. Logika Taruh Blok / Torch
-			elif _held_check != null and (tile_id != -1 or _held_check == "Torch"):
-				try_place_block(get_global_mouse_position(), _held_check)
-		else:
-			target_block_node = null
-			mine_timer = 0.0
-			if is_instance_valid(crack_sprite): crack_sprite.visible = false
+		# 5. Logika Serang (Bow, Minigun, dll yang bukan Melee)
+		elif _w_type != "" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			if _held_check == "Crystal Minigun":
+				Sfx.play("minigun_shot")
+			try_attack(get_global_mouse_position(), false)
+			
+		# 6. Logika Taruh Blok / Torch
+		elif _held_check != null and (_item_stats.get("tile", -1) != -1 or _held_check == "Torch"):
+			try_place_block(get_global_mouse_position(), _held_check)
+	else:
+		target_block_node = null
+		mine_timer = 0.0
+		if is_instance_valid(crack_sprite): crack_sprite.visible = false
 	
-	# --- ARMOR BLUEPRINT TIMERS ---
+	# --- ARMOR BLUEPRINT TIMERS (TETAP DI SINI) ---
 	if deep_cave_cooldown > 0:
 		deep_cave_cooldown -= delta
 	
@@ -439,23 +345,14 @@ func _process(delta):
 			clone_player.set_physics_process(true)
 			show_floating_text("RECOVERED!", clone_player.global_position + Vector2(0, -60), Color.GREEN)
 	
-	# --- BOUNTY BOW TIMER ---
+	# --- BOUNTY BOW TIMER (TETAP DI SINI) ---
 	if bounty_stack_timer > 0:
 		bounty_stack_timer -= delta
 		if bounty_stack_timer <= 0 and bounty_bow_stacks > 0:
 			bounty_bow_stacks = 0
 			show_floating_text("Bounty Reset!", clone_player.global_position + Vector2(0, -80), Color.GRAY)
 	
-	# --- REVENGER TIMER ---
-	if revenger_timer > 0:
-		if _magic_beam_dmg_cd > 0:
-			_magic_beam_dmg_cd -= delta
-		revenger_timer -= delta
-		if revenger_timer <= 0:
-			revenger_stacks = 0
-			revenger_target = null
-	
-	# --- MAGIC VULN RESET 3s (Sharding Sword) ---
+	# --- MAGIC VULN RESET 3s (TETAP DI SINI, karena update meta musuh) ---
 	for _e in enemies:
 		if is_instance_valid(_e) and _e.has_meta("magic_vuln_timer"):
 			var _t = _e.get_meta("magic_vuln_timer") - delta
@@ -465,15 +362,12 @@ func _process(delta):
 			else:
 				_e.set_meta("magic_vuln_timer", _t)
 	
-	# --- SGS ACCELERATE RESET 5s ---
-	if sgs_accelerate_stacks > 0:
-		var _sgs_t = get_meta("sgs_reset_timer", 5.0) - delta
-		if _sgs_t <= 0:
-			sgs_accelerate_stacks = 0
-			sgs_hit_counter = 0
-			remove_meta("sgs_reset_timer")
-		else:
-			set_meta("sgs_reset_timer", _sgs_t)
+	# NOTE: Revenger Timer & SGS Accelerate Timer SUDAH DIHAPUS dari sini.
+	# Mereka sekarang diurus oleh player_melee.update_timers(delta)
+	
+	# --- CHECK HOVER CHARACTER UI ---
+	_check_char_slot_hover()
+	# ---------------------------------
 	
 	update_arrows(delta)
 
@@ -1812,25 +1706,30 @@ func bikin_ui_character():
 
 func show_char_hover(index, is_hovering):
 	if not is_hovering:
-		char_hover_panel.visible = false
+		if is_instance_valid(char_hover_panel):
+			char_hover_panel.visible = false
 		return
-		
+	
 	var item = null
 	if index == 3:
 		item = Global.equipped_armor
 	else:
 		item = Global.hotbar_items[index]
-		
+	
 	if item == null:
 		char_hover_name.text = "[ Empty Slot ]"
 		char_hover_stats.text = "No equipment."
 		char_hover_panel.visible = true
-		char_hover_panel.get_node("EmblemTitle").visible = false
-		char_hover_panel.get_node("EmblemSlots").visible = false
+		if char_hover_panel.has_node("EmblemTitle"):
+			char_hover_panel.get_node("EmblemTitle").visible = false
+		if char_hover_panel.has_node("EmblemSlots"):
+			char_hover_panel.get_node("EmblemSlots").visible = false
 		return
-		
-	char_hover_panel.get_node("EmblemTitle").visible = true
-	char_hover_panel.get_node("EmblemSlots").visible = true
+	
+	if char_hover_panel.has_node("EmblemTitle"):
+		char_hover_panel.get_node("EmblemTitle").visible = true
+	if char_hover_panel.has_node("EmblemSlots"):
+		char_hover_panel.get_node("EmblemSlots").visible = true
 	
 	var _uid = Global.equipped_armor_uuid if index == 3 else Global.hotbar_uuids[index]
 	var data = Global.get_effective_stats(item, main_ref.item_data.get(item, {}), _uid)
@@ -1850,7 +1749,7 @@ func show_char_hover(index, is_hovering):
 	var trait_str = str(data.get("trait", "")).strip_edges()
 	if trait_str != "" and trait_str != "null":
 		stats_text += "Trait: " + trait_str + "\n"
-		
+	
 	stats_text += "\n"
 	
 	if str(data.get("weapon_type", "")) == "Armor":
@@ -1865,13 +1764,13 @@ func show_char_hover(index, is_hovering):
 				stats_text += "Charge DMG: " + str(pellet) + "x8 Projectiles\n"
 			else:
 				stats_text += "Charge DMG: " + str(data["charge_damage"]) + "\n"
-		if data.has("efficiency"): 
+		if data.has("efficiency"):
 			stats_text += "Efficiency: " + str(data["efficiency"]) + "\n"
-		
+	
 	var passive_str = str(data.get("passive", "")).strip_edges()
 	if passive_str == "" or passive_str == "null" or passive_str == "None (Basic)":
 		passive_str = "None"
-		
+	
 	stats_text += "\nPassive:\n" + passive_str
 	char_hover_stats.text = stats_text
 
@@ -1889,6 +1788,86 @@ func update_char_ui():
 	else:
 		char_slot_labels[3].text = "Empty"
 
+# --- FUNGSI: HOVER EQUIPMENT DI CHARACTER UI ---
+# --- FUNGSI: HOVER EQUIPMENT DI CHARACTER UI (FORMAT DETAIL) ---
+func _check_char_slot_hover():
+	if not is_char_open:
+		if is_instance_valid(char_hover_panel):
+			char_hover_panel.visible = false
+		return
+	
+	var mouse_pos = get_viewport().get_mouse_position()
+	var hovered_item = null
+	var hovered_index = -1
+	
+	# Cek 4 slot character (3 weapon + 1 armor)
+	for i in range(char_slots_panels.size()):
+		if is_instance_valid(char_slots_panels[i]):
+			if char_slots_panels[i].get_global_rect().has_point(mouse_pos):
+				hovered_index = i
+				if i < 3:
+					hovered_item = Global.hotbar_items[i]
+				elif i == 3:
+					hovered_item = Global.equipped_armor
+				break
+	
+	if hovered_item != null and is_instance_valid(char_hover_panel):
+		char_hover_panel.visible = true
+		
+		# Sembunyikan Emblem dulu (karena domain belum punya node Emblem)
+		if char_hover_panel.has_node("EmblemTitle"):
+			char_hover_panel.get_node("EmblemTitle").visible = false
+		if char_hover_panel.has_node("EmblemSlots"):
+			char_hover_panel.get_node("EmblemSlots").visible = false
+		
+		var _uid = Global.equipped_armor_uuid if hovered_index == 3 else Global.hotbar_uuids[hovered_index]
+		var data = Global.get_effective_stats(hovered_item, main_ref.item_data.get(hovered_item, {}), _uid)
+		
+		if is_instance_valid(char_hover_name):
+			char_hover_name.text = hovered_item
+		
+		if is_instance_valid(char_hover_stats):
+			var stats_text = ""
+			var is_upg = Global.is_upgradeable(hovered_item)
+			var max_lv_text = str(Global.MAX_ITEM_LEVEL) if is_upg else "1"
+			stats_text += "Level: " + str(Global.get_item_level(hovered_item, _uid)) + " / " + max_lv_text + "\n"
+			if not is_upg:
+				stats_text += "(Starter weapon - Unupgradeable)\n"
+			stats_text += "------------------------\n"
+			
+			stats_text += "Type: " + str(data.get("weapon_type", "None")) + "\n"
+			
+			var trait_str = str(data.get("trait", "")).strip_edges()
+			if trait_str != "" and trait_str != "null":
+				stats_text += "Trait: " + trait_str + "\n"
+				
+			stats_text += "\n"
+			
+			if str(data.get("weapon_type", "")) == "Armor":
+				stats_text += "Damage Reduction: " + str(data.get("damage_reduction", 0)) + "\n"
+			else:
+				stats_text += "ATK: " + str(data.get("damage", 0)) + "\n"
+				stats_text += "Range: " + str(int(data.get("range", 0) / 16.0)) + " blocks\n"
+				stats_text += "Speed: " + str(data.get("attack_speed", 0)) + "s\n"
+				if data.has("charge_damage"):
+					if hovered_item == "Marble Slingshot":
+						var pellet = int(data.get("damage", 15) * 0.5)
+						stats_text += "Charge DMG: " + str(pellet) + "x8 Projectiles\n"
+					else:
+						stats_text += "Charge DMG: " + str(data["charge_damage"]) + "\n"
+				if data.has("efficiency"): 
+					stats_text += "Efficiency: " + str(data["efficiency"]) + "\n"
+				
+			var passive_str = str(data.get("passive", "")).strip_edges()
+			if passive_str == "" or passive_str == "null" or passive_str == "None (Basic)":
+				passive_str = "None"
+				
+			stats_text += "\nPassive:\n" + passive_str
+			char_hover_stats.text = stats_text
+	else:
+		if is_instance_valid(char_hover_panel):
+			char_hover_panel.visible = false
+
 # ==========================================
 # INPUT HANDLING (SWAP + KONSUMSI)
 # ==========================================
@@ -1898,45 +1877,38 @@ func _input(event: InputEvent) -> void:
 	   and not is_inventory_open and not is_char_open \
 	   and not is_transitioning and not is_player_dead:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			Sfx.play("tick") # <--- TAMBAHKAN BARIS INI
+			Sfx.play("tick")
 			_change_hotbar_slot_domain(-1)
 			return
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			Sfx.play("tick") # <--- TAMBAHKAN BARIS INI
+			Sfx.play("tick")
 			_change_hotbar_slot_domain(1)
 			return
 	
 	if event is InputEventKey and event.pressed and not event.echo:
-		
 		if event.keycode == KEY_E:
-			if is_transitioning: return # Cegah spam saat layar lagi gelap
+			if is_transitioning: return
 			
-			# --- LANGKAH KELUAR (Di cek duluan) ---
-			# 1. Buka Peti
 			if is_instance_valid(boss_chest) and clone_player.global_position.distance_to(boss_chest.global_position) < 100:
 				open_boss_chest()
 				return
 				
-			# 2. Keluar dari Ruangan Bos (Pintu Kiri) - BISA KAPAN SAJA selama fight
 			if is_boss_fight_started:
 				if clone_player.global_position.x > 630 and clone_player.global_position.x < 800:
 					exit_boss_room()
 					return
 					
-			# 3. Keluar dari Domain (Pintu Utama, X = -1900)
 			if clone_player.global_position.x < -1800:
 				close_domain()
 				return
 
-			# --- LANGKAH MASUK ---
-			# 4. Masuk ke Ruangan Bos (Pintu Kanan)
 			if not is_boss_fight_started and not is_boss_defeated:
 				if clone_player.global_position.x > 630 and clone_player.global_position.x < 720:
 					start_boss_fight()
 					return
 					
 		elif event.keycode == KEY_ESCAPE:
-			close_domain() # Tetap biarkan ESC sebagai jalan pintas darurat
+			close_domain()
 		elif event.keycode == KEY_B:
 			is_inventory_open = !is_inventory_open
 			inventory_panel.visible = is_inventory_open
@@ -1954,24 +1926,19 @@ func _input(event: InputEvent) -> void:
 			if new_idx != main_ref.selected_hotbar_index:
 				main_ref.selected_hotbar_index = new_idx
 				attack_cooldown = 0.0
-				sgs_hit_counter = 0
-				sgs_accelerate_stacks = 0
-				revenger_stacks = 0
-				revenger_target = null
-				conductor_charging = false
-				conductor_charge_timer = 0.0
-				conductor_tick_timer = 0.0
-				hammer_charging = false
-				hammer_charge_timer = 0.0
-				stormjade_charging = false
-				stormjade_charge_timer = 0.0
+				
+				# --- REFRACTOR: Panggil reset dari player_melee ---
+				if is_instance_valid(player_melee):
+					player_melee.reset()
+				# --------------------------------------------------
+				
 				update_hud()
 				
 		elif event.keycode == KEY_F:
+			var food_list = ["Banana", "Grape", "Bacon", "Pizza Slice", "Burger", "Golden Burger", "Frozen Apple"]
+			
 			if is_inventory_open:
 				var mouse_pos = get_viewport().get_mouse_position()
-				var food_list = ["Banana", "Grape", "Bacon", "Pizza Slice", "Burger", "Golden Burger", "Frozen Apple"]
-				
 				var items_in_backpack = get_backpack_items()
 				
 				for i in range(inv_slot_nodes.size()):
@@ -1987,7 +1954,7 @@ func _input(event: InputEvent) -> void:
 						return
 			else:
 				var held = Global.hotbar_items[main_ref.selected_hotbar_index]
-				if held in ["Banana", "Grape", "Bacon", "Pizza Slice", "Burger", "Golden Burger", "Frozen Apple"]:
+				if held in food_list:
 					consume_food(held)
 
 	# --- LOGIKA KLIK KIRI (SWAP ITEM) ---
@@ -2030,7 +1997,7 @@ func _input(event: InputEvent) -> void:
 						break
 			return
 
-	# --- LOGIKA KLIK KANAN (FOOD BOX / BOW) ---
+	# --- LOGIKA KLIK KANAN (FOOD BOX / BOW / MELEE CHARGE) ---
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed:
 			if is_inventory_open:
@@ -2049,13 +2016,15 @@ func _input(event: InputEvent) -> void:
 						return
 			else:
 				var held = Global.hotbar_items[main_ref.selected_hotbar_index]
-				if held == "Food Box": use_food_box()
+				if held == "Food Box": 
+					use_food_box()
+					
+				# --- 1. LOGIKA RANGE (BOW/SLINGSHOT) - TETAP DI SINI ---
 				elif held in ["Bow", "Iron Bow", "Hunter Bow", "Mourning Bow", "Marble Slingshot", "Explosive Crossbow", "Ricochet Bow", "Bounty Bow", "Sticky Crossbow", "Headhitter Heavy Bow"]:
 					is_charging_bow = true
 					bow_charge_timer = 0.0
 					show_floating_text("Charging...", clone_player.global_position, Color.CYAN)
 					
-					# --- SFX CHARGE MULAI ---
 					if held == "Headhitter Heavy Bow":
 						Sfx.play("bow_charge_heavy")
 					elif held == "Marble Slingshot":
@@ -2064,186 +2033,31 @@ func _input(event: InputEvent) -> void:
 						Sfx.play("rubber_stretch")
 					else:
 						Sfx.play("bow_charge_std")
-					# ------------------------
-				elif held == "Crystal Hammer":
-					hammer_charging = true
-					hammer_charge_timer = 0.0
-					Sfx.play("hammer_charge")
-				elif held == "Stormjade Cutter":
-					stormjade_charging = true
-					stormjade_charge_timer = 0.0
-					Sfx.play("stormjade_charge")
-				elif held == "Golden Conductor":
-					conductor_charging = true
-					conductor_charge_timer = 0.0
-					conductor_tick_timer = 0.0
-					Sfx.play("conductor_charge")
-				elif held == "Galahad Chimelin" and galahad_parry_cd <= 0.0:
-					galahad_parry_active = true
-					galahad_parry_cd = 3.0
-					# --- SUARA PARRY AKTIF ---
-					Sfx.play("parry_activate")
-					# -------------------------
-					show_floating_text("PARRY!", clone_player.global_position, Color.GOLD)
-					await get_tree().create_timer(0.5).timeout
-					galahad_parry_active = false
-		else:
+						
+				# --- 2. LOGIKA MELEE CHARGE - DELEGASI KE player_melee.gd ---
+				elif held in ["Crystal Hammer", "Stormjade Cutter", "Golden Conductor", "Galahad Chimelin"]:
+					if is_instance_valid(player_melee):
+						player_melee.start_melee_charge(held)
+						
+		else: # event.pressed == false (Klik kanan dilepas)
 			var held = Global.hotbar_items[main_ref.selected_hotbar_index]
+			
+			# --- 1. LOGIKA RANGE RELEASE - TETAP DI SINI ---
 			if held in ["Bow", "Iron Bow", "Hunter Bow", "Mourning Bow", "Marble Slingshot", "Explosive Crossbow", "Ricochet Bow", "Bounty Bow", "Sticky Crossbow", "Headhitter Heavy Bow"] and is_charging_bow:
 				is_charging_bow = false
-				
-				# Cek apakah charge penuh (>= 0.5 detik)
 				var is_fully_charged = bow_charge_timer >= 0.5
 				
-				# Kirim status ke try_attack (SFX sudah diurus di dalam try_attack)
 				if attack_cooldown <= 0:
 					try_attack(get_global_mouse_position(), is_fully_charged)
 				else:
-					# --- TAMBAHKAN INI: BERITAHU PLAYER SEDANG RELOAD ---
 					show_floating_text("RELOADING!", clone_player.global_position, Color.RED)
-					# ----------------------------------------------------
 				
 				bow_charge_timer = 0.0
-				# SFX sudah diurus di dalam try_attack, jangan dipanggil di sini!
 			
-			# --- CRYSTAL HAMMER: charge release ---
-			if held == "Crystal Hammer" and hammer_charging:
-				hammer_charging = false
-				if attack_cooldown <= 0:
-					if hammer_charge_timer >= 2.0:
-						# --- TAMBAHKAN INI: SUARA SLAM ---
-						Sfx.play("heavy_slam")
-						# --------------------------------
-						var _facing = sign(get_global_mouse_position().x - clone_player.global_position.x)
-						if _facing == 0: _facing = 1
-						var _reach = 80.0
-						var _player_bottom = clone_player.global_position.y + 32
-						var _stun_dmg = int(48 * main_ref.buff_dmg_mult)
-						for _e in enemies.duplicate():
-							if not is_instance_valid(_e): continue
-							if _e.is_queued_for_deletion(): continue
-							
-							var _dx = _e.global_position.x - clone_player.global_position.x
-							if _facing > 0 and (_dx < -16 or _dx > _reach): continue
-							if _facing < 0 and (_dx > 16 or _dx < -_reach): continue
-							
-							var _e_size_h = _e.get_meta("size_h", _e.get_meta("size", 16.0))
-							var _e_bottom = _e.global_position.y + _e_size_h / 2.0
-							var _tol = max(32.0, _e_size_h / 2.0 + 8.0)
-							if abs(_e_bottom - _player_bottom) > _tol: continue
-							
-							damage_enemy(_e, _stun_dmg, false)
-							if is_instance_valid(_e) and not _e.is_queued_for_deletion():
-								_e.set_meta("terrified_timer", 1.5)
-								show_floating_text("STUN!", _e.global_position + Vector2(0, -40), Color.CYAN)
-						attack_cooldown = 1.0
-					else:
-						try_attack(get_global_mouse_position(), false)
-				hammer_charge_timer = 0.0
-			
-			# --- STORMJADE: charge release ---
-			if held == "Stormjade Cutter" and stormjade_charging:
-				stormjade_charging = false
-				if attack_cooldown <= 0:
-					if stormjade_charge_timer >= 3.0:
-						# --- TAMBAHKAN INI: SUARA DASH ---
-						Sfx.play("stormjade_dash")
-						# --------------------------------
-						var _dir = (get_global_mouse_position() - clone_player.global_position).normalized()
-						var _max_dist = 128.0
-						
-						var _space = get_world_2d().direct_space_state
-						var _q = PhysicsRayQueryParameters2D.create(clone_player.global_position, clone_player.global_position + _dir * _max_dist, 1, [clone_player])
-						var _hit = _space.intersect_ray(_q)
-						if _hit and not (_hit.collider is CharacterBody2D):
-							_max_dist = max(8.0, clone_player.global_position.distance_to(_hit.position) - 16.0)
-						
-						var _end = clone_player.global_position + _dir * _max_dist
-						var _dash_rect = Rect2(clone_player.global_position, _end - clone_player.global_position)
-						_dash_rect = _dash_rect.abs().grow(30.0)
-						var _base_dmg = int(25 * 1.5 * main_ref.buff_dmg_mult)
-						var _hit_count = 0
-						var _hit_enemies = []
-						for _e in enemies.duplicate():
-							if is_instance_valid(_e) and _dash_rect.has_point(_e.global_position) and _e not in _hit_enemies:
-								var _this_dmg = int(_base_dmg * (1.0 + _hit_count * 0.25))
-								damage_enemy(_e, _this_dmg, false)
-								_hit_enemies.append(_e)
-								_hit_count += 1
-								if _hit_count >= 8: break
-						clone_player.global_position = _end
-						attack_cooldown = 1.0
-					else:
-						try_attack(get_global_mouse_position(), false)
-				stormjade_charge_timer = 0.0
-			
-			# --- GOLDEN CONDUCTOR: charge release ---
-			if held == "Golden Conductor" and conductor_charging:
-				conductor_charging = false
-				if attack_cooldown <= 0:
-					if conductor_charge_timer >= 3.0:
-						Sfx.play("heavy_slam")
-						var _exp_dmg = int(54 * 1.7 * main_ref.buff_dmg_mult)
-						var _dir_x = sign(get_global_mouse_position().x - clone_player.global_position.x)
-						if _dir_x == 0: _dir_x = 1
-						var _player_bottom = clone_player.global_position.y + 32
-						var _max_dist = 128.0
-						
-						var _ray_y = _player_bottom - 12
-						var _ray_start = Vector2(clone_player.global_position.x, _ray_y)
-						var _ray_end = _ray_start + Vector2(_dir_x * _max_dist, 0)
-						var _space = get_world_2d().direct_space_state
-						var _q = PhysicsRayQueryParameters2D.create(_ray_start, _ray_end, 1)
-						var _hit = _space.intersect_ray(_q)
-						if _hit:
-							_max_dist = max(8.0, _ray_start.distance_to(_hit.position))
-						
-						for _e in enemies.duplicate():
-							if not is_instance_valid(_e): continue
-							var _e_size_h = _e.get_meta("size_h", _e.get_meta("size", 16.0))
-							var _e_bottom = _e.global_position.y + _e_size_h / 2.0
-							var _tol = max(24.0, _e_size_h / 2.0 + 8.0)
-							if abs(_e_bottom - _player_bottom) > _tol: continue
-							var _dx = _e.global_position.x - clone_player.global_position.x
-							if _dir_x > 0 and (_dx < -16 or _dx > _max_dist + 16): continue
-							if _dir_x < 0 and (_dx > 16 or _dx < -_max_dist - 16): continue
-							
-							var _cached_type = _e.get_meta("type")
-							var _hp = _e.get_meta("hp") - _exp_dmg
-							_e.set_meta("hp", _hp)
-							var _ename = _cached_type.to_lower().replace("_boss", "")
-							Sfx.play(_ename + "_hurt")
-							if _hp <= 0:
-								Sfx.play(_ename + "_die")
-							var _bar = _e.get_meta("hp_bar", null)
-							if _bar: _bar.size.x = 30.0 * (float(max(_hp,0)) / _e.get_meta("max_hp"))
-							show_floating_text(str(_exp_dmg), _e.global_position + Vector2(0, -40), Color.ORANGE)
-							if _hp <= 0:
-								if "boss" in _cached_type:
-									show_floating_text("BOSS DEFEATED!", _e.global_position + Vector2(0, -60), Color.GOLD)
-									if is_instance_valid(boss_ui): boss_ui.visible = false
-									is_boss_defeated = true
-									spawn_boss_chest()
-								enemies.erase(_e)
-								_e.queue_free()
-						
-						var _exp = ColorRect.new()
-						_exp.size = Vector2(_max_dist, 24)
-						if _dir_x > 0:
-							_exp.position = Vector2(clone_player.global_position.x, _player_bottom - 24)
-						else:
-							_exp.position = Vector2(clone_player.global_position.x - _max_dist, _player_bottom - 24)
-						_exp.color = Color(1.0, 0.8, 0.2, 0.8)
-						_exp.z_index = 15
-						add_child(_exp)
-						var _t = create_tween()
-						_t.tween_property(_exp, "modulate:a", 0.0, 0.3)
-						_t.tween_callback(_exp.queue_free)
-						attack_cooldown = 1.0
-					else:
-						try_attack(get_global_mouse_position(), false)
-				conductor_charge_timer = 0.0
-				conductor_tick_timer = 0.0
+			# --- 2. LOGIKA MELEE RELEASE - DELEGASI KE player_melee.gd ---
+			elif held in ["Crystal Hammer", "Stormjade Cutter", "Golden Conductor"]:
+				if is_instance_valid(player_melee):
+					player_melee.handle_charge_release(held, get_global_mouse_position())
 
 func use_food_box():
 	if inventory.get("Food Box", 0) <= 0: return
@@ -2319,6 +2133,7 @@ func try_attack(mouse_world_pos, is_charged):
 	if held_uuid == null: held_uuid = ""
 	if held_item == null: return false
 	var item_stats = Global.get_effective_stats(held_item, main_ref.item_data.get(held_item, {}), held_uuid)
+	
 	# --- RADIANCE SCEPTER: Self-Heal Utility ---
 	if held_item == "Radiance Scepter":
 		if attack_cooldown > 0: return true
@@ -2328,9 +2143,7 @@ func try_attack(mouse_world_pos, is_charged):
 			attack_cooldown = 0.5
 			return true
 		player_mana -= _mana_cost
-		# --- TAMBAHKAN SFX HEAL DI SINI ---
 		Sfx.play("heal_cast")
-		# ----------------------------------
 				
 		var _heal = item_stats.get("heal_amount", 12)
 		var _lv = Global.get_item_level("Radiance Scepter")
@@ -2356,6 +2169,7 @@ func try_attack(mouse_world_pos, is_charged):
 		return true
 	# -------------------------------------------
 	
+	# --- HERETIC STAFF ---
 	if held_item == "Heretic Staff":
 		if attack_cooldown > 0: return true
 		var mana_cost = item_stats.get("mana_cost", 20)
@@ -2364,14 +2178,10 @@ func try_attack(mouse_world_pos, is_charged):
 			attack_cooldown = 0.5
 			return true
 		player_mana -= mana_cost
-		
-		# --- TAMBAHKAN SFX DI SINI (HANYA BUNYI KALAU MANA CUKUP) ---
 		Sfx.play("magic_beam")
-		# -----------------------------------------------------------
 		
 		attack_cooldown = item_stats.get("attack_speed", 1.2) / main_ref.buff_atk_speed_mult
 		
-		# Cari musuh terdekat di dekat kursor (dalam range)
 		var _hs_target = null
 		var _hs_closest = item_stats.get("range", 384.0)
 		for _e in enemies:
@@ -2381,7 +2191,6 @@ func try_attack(mouse_world_pos, is_charged):
 					_hs_closest = _d
 					_hs_target = _e
 		
-		# Beam visual (ke musuh kalau ada, ke kursor kalau kosong)
 		var line = Line2D.new()
 		line.add_point(clone_player.global_position)
 		if _hs_target != null:
@@ -2395,7 +2204,6 @@ func try_attack(mouse_world_pos, is_charged):
 		t.tween_property(line, "modulate:a", 0.0, 0.3)
 		t.tween_callback(line.queue_free)
 		
-		# Damage (magic bypass resistance — sama seperti main.gd)
 		if _hs_target != null:
 			var _hs_dmg = int(item_stats.get("damage", 32) * main_ref.buff_dmg_mult)
 			var _hs_hp = _hs_target.get_meta("hp") - _hs_dmg
@@ -2405,17 +2213,11 @@ func try_attack(mouse_world_pos, is_charged):
 				_hs_bar.size.x = 30.0 * (float(max(_hs_hp, 0)) / _hs_target.get_meta("max_hp"))
 			show_floating_text(str(_hs_dmg), _hs_target.global_position + Vector2(0, -20), Color.MEDIUM_PURPLE)
 			
-			# 70% terrify
 			if randf() < 0.7:
 				_hs_target.set_meta("terrified_timer", 1.5)
-				
-				# --- TAMBAHKAN SFX TERRIFY DI SINI ---
 				Sfx.play("terrify_cast")
-				# -------------------------------------
-				
 				show_floating_text("TERRIFIED!", _hs_target.global_position + Vector2(0, -40), Color.PURPLE)
 			
-			# Death handling (boss & non-boss) — DI DALAM null check
 			if _hs_hp <= 0:
 				if "boss" in _hs_target.get_meta("type"):
 					show_floating_text("BOSS DEFEATED!", _hs_target.global_position + Vector2(0, -60), Color.GOLD)
@@ -2428,6 +2230,7 @@ func try_attack(mouse_world_pos, is_charged):
 		update_hud()
 		return true
 	
+	# --- CRYSTAL MINIGUN ---
 	if held_item == "Crystal Minigun":
 		if attack_cooldown > 0: return true
 		if minigun_exhausted_timer > 0:
@@ -2438,9 +2241,7 @@ func try_attack(mouse_world_pos, is_charged):
 			attack_cooldown = 0.5
 			return true
 		
-		# --- TAMBAHKAN SFX TEMBAKAN DASAR DI SINI ---
 		Sfx.play("minigun_shot")
-		# --------------------------------------------
 		
 		inventory["Minigun Ammo"] -= 1
 		if inventory["Minigun Ammo"] <= 0:
@@ -2460,10 +2261,7 @@ func try_attack(mouse_world_pos, is_charged):
 		minigun_shot_count += 1
 		if minigun_shot_count >= 10:
 			minigun_shot_count = 0
-				# --- TAMBAHKAN SFX BOULDER DI SINI (REUSE ASSET) ---
-			# Ganti "crystal_golem_boulder_throw" dengan nama fungsi SFX boss kamu yang sebenarnya
-			Sfx.play("crystal_golem_boulder_throw") 
-			# ---------------------------------------------------
+			Sfx.play("crystal_golem_boulder_throw")
 			spawn_minigun_boulder(clone_player.global_position, get_global_mouse_position(), int(_mg_dmg * 1.3))
 		
 		for _e in enemies.duplicate():
@@ -2483,6 +2281,7 @@ func try_attack(mouse_world_pos, is_charged):
 		
 		return true
 	
+	# --- ALL BOWS/CROSSBOWS/SLINGSHOTS ---
 	if held_item in ["Bow", "Iron Bow", "Hunter Bow", "Mourning Bow", "Marble Slingshot", "Explosive Crossbow", "Ricochet Bow", "Bounty Bow", "Sticky Crossbow", "Headhitter Heavy Bow"]:
 		if attack_cooldown > 0: return true
 		if inventory.get("Arrow", 0) <= 0:
@@ -2502,7 +2301,6 @@ func try_attack(mouse_world_pos, is_charged):
 		var base_cd = item_stats.get("charge_speed", 1.0) if is_charged else item_stats.get("attack_speed", 0.5)
 		attack_cooldown = base_cd / main_ref.buff_atk_speed_mult
 		
-		# --- SFX PANAH (DIPUTAR HANYA JIKA PANAH BENARAN KELUAR) ---
 		if is_charged:
 			if held_item == "Explosive Crossbow":
 				Sfx.play("firecracker_launch")
@@ -2514,9 +2312,7 @@ func try_attack(mouse_world_pos, is_charged):
 				Sfx.play("arrow_release_std")
 		else:
 			Sfx.play("arrow_basic")
-		# -----------------------------------------------------------
 		
-		# --- MARBLE SLINGSHOT: split 8 proyektil (shotgun burst) ---
 		if held_item == "Marble Slingshot" and is_charged:
 			var _pellet_dmg = max(1, int(item_stats.get("damage", 15) * main_ref.buff_dmg_mult * 0.5))
 			for _i in range(8):
@@ -2525,143 +2321,17 @@ func try_attack(mouse_world_pos, is_charged):
 				var _tgt = clone_player.global_position + _dir * 500.0
 				spawn_arrow(clone_player.global_position, _tgt, _pellet_dmg, true, "Marble Slingshot", 0.0)
 		else:
-			# Stun duration untuk Mourning Bow charge
 			var _stun_dur = 0.0
 			if held_item == "Mourning Bow" and is_charged:
 				_stun_dur = 2.0
 			spawn_arrow(clone_player.global_position, mouse_world_pos, int(base_bow_dmg), is_charged, held_item, _stun_dur)
 		return true
-		
-	# LOGIKA MELEE (TANPA CRIT)
-	if not item_stats.has("damage"): return false 
-	attack_cooldown = item_stats["attack_speed"] / main_ref.buff_atk_speed_mult
 	
+	# --- MINING TOOLS: EXHAUSTED CHECK ---
 	if held_item == "Swarmid Drill" and swarmid_exhausted_timer > 0:
 		show_floating_text("EXHAUSTED!", clone_player.global_position, Color.RED)
 		return true
-		
-	# --- MANIACAL CHAINSAW EXHAUSTED ---
-	if held_item == "Maniacal Chainsaw":
-		if chainsaw_exhausted_timer > 0:
-			show_floating_text("EXHAUSTED!", clone_player.global_position, Color.RED)
-			return true
-		chainsaw_use_timer += 0.1
-		if chainsaw_use_timer >= 10.0:
-			chainsaw_exhausted_timer = 4.0
-			chainsaw_use_timer = 0.0
-			show_floating_text("CHAINSAW EXHAUSTED!", clone_player.global_position + Vector2(0, -60), Color.RED)
-			
-			# --- SFX MACHINE EXHAUSTED ---
-			Sfx.play("machine_exhausted")
-			# -----------------------------
 	
-	# --- SILVER GRAY SWORD: Accelerate speed bonus ---
-	if held_item == "Silver Gray Sword" and sgs_accelerate_stacks > 0:
-		attack_cooldown = attack_cooldown / (1.0 + sgs_accelerate_stacks * 0.10)
-	# ------------------------------------------------
-	
-	# --- HIT MINION (MELEE) ---
-	var attack_range = item_stats.get("range", 64.0)
-	var base_dmg = int(item_stats.get("damage", 10) * main_ref.buff_dmg_mult)
-	var knockback_power = item_stats.get("knockback", 0.0) # Ambil nilai knockback dari senjata
-	
-	for e in enemies:
-		if is_instance_valid(e):
-			# Cek jarak player ke minion
-			if clone_player.global_position.distance_to(e.global_position) <= (attack_range + 20):
-				var _melee_dmg = base_dmg
-				
-				# --- SHARDING SWORD: magic vuln apply to magic damage ---
-				if item_stats.get("weapon_type") == "Magic Damage":
-					var _mv = e.get_meta("magic_vuln", 0.0)
-					if _mv > 0.0:
-						_melee_dmg = int(_melee_dmg * (1.0 + _mv))
-				
-				# --- GALAHAD: stack dmg ---
-				if held_item == "Galahad Chimelin":
-					_melee_dmg = int(_melee_dmg * (1.0 + galahad_stacks * 0.01))
-				
-				# --- IRON SWORD: 3rd hit +20% ---
-				if held_item == "Iron Sword":
-					sword_combo += 1
-					if sword_combo >= 3:
-						_melee_dmg = int(_melee_dmg * 1.2)
-						sword_combo = 0
-						show_floating_text("PASSIVE!", e.global_position + Vector2(0, -40), Color.GOLD)
-				else:
-					sword_combo = 0
-				
-				# --- BLEED VULN ---
-				if e.get_meta("bleed_dmg", 0) > 0:
-					_melee_dmg = int(_melee_dmg * 1.15)
-				
-				# --- DAGGER POISON ---
-				if held_item == "Menacing Dagger" and randf() < 0.3:
-					e.set_meta("poison_dmg", max(1, int(_melee_dmg * 0.25)))
-					e.set_meta("poison_tick", 0.0)
-					e.set_meta("poison_rem", 5)
-					show_floating_text("POISON!", e.global_position + Vector2(0, -60), Color.GREEN)
-				
-				# --- CHAINSAW BLEED ---
-				if held_item == "Maniacal Chainsaw" and randf() < 0.4:
-					e.set_meta("bleed_dmg", max(1, int(_melee_dmg * 0.15)))
-					e.set_meta("bleed_tick", 0.0)
-					e.set_meta("bleed_rem", 5)
-					show_floating_text("BLEED!", e.global_position + Vector2(0, -60), Color.RED)
-				
-				# --- SHARDING SWORD: apply vuln stack (max 3 = 60%, 5s per target) ---
-				if held_item == "Sharding Sword":
-					var _cv = e.get_meta("magic_vuln", 0.0)
-					var _new_vuln = min(_cv + 0.2, 0.6)
-					e.set_meta("magic_vuln", _new_vuln)
-					e.set_meta("magic_vuln_timer", 5.0)
-					show_floating_text("Magic Vuln " + str(int(_new_vuln * 100)) + "%", e.global_position + Vector2(0, -80), Color.PURPLE)
-													
-				# --- REVENGER: boost vs attacker ---
-				if held_item == "Revenger Crystallinum" and e == revenger_target and revenger_stacks > 0:
-					_melee_dmg = int(_melee_dmg * (1.0 + revenger_stacks * 0.30))
-				# ------------------------------------
-				
-				# --- GALAHAD: stack on kill ---
-				var _pre_hp = e.get_meta("hp", 0)
-				damage_enemy(e, _melee_dmg, true)
-				
-				# --- SILVER GRAY SWORD: Accelerate stack ---
-				if held_item == "Silver Gray Sword":
-					set_meta("sgs_reset_timer", 5.0)
-					sgs_hit_counter += 1
-					if sgs_hit_counter >= 5:
-						sgs_hit_counter = 0
-						if sgs_accelerate_stacks < 5:
-							sgs_accelerate_stacks += 1
-							show_floating_text("Accelerate " + str(sgs_accelerate_stacks) + "/5", e.global_position + Vector2(0, -80), Color.CYAN)
-				# -------------------------------------------
-				
-				if held_item == "Galahad Chimelin" and is_instance_valid(e) and e.get_meta("hp", 0) <= 0 and _pre_hp > 0:
-					galahad_stacks = min(galahad_stacks + 1, 80)
-					show_floating_text("+" + str(galahad_stacks) + "% DMG", clone_player.global_position + Vector2(0, -60), Color.GOLD)
-				
-				# Terapkan Knockback
-				if knockback_power > 0 and is_instance_valid(e):
-					var dir = sign(e.global_position.x - clone_player.global_position.x)
-					e.global_position.x += dir * knockback_power
-					if e.get_meta("type") == "spider":
-						e.velocity.x = dir * 600.0
-						e.velocity.y = -300.0
-						e.set_meta("knockback_timer", 1.0)
-						
-				break
-	# ---------------------------
-	# ---------------------------
-
-	var slash = ColorRect.new()
-	slash.size = Vector2(40, 10)
-	slash.color = Color(1, 1, 1, 0.5)
-	slash.position = clone_player.global_position + (mouse_world_pos - clone_player.global_position).normalized() * 30 - Vector2(20, 5)
-	add_child(slash)
-	var t = create_tween()
-	t.tween_property(slash, "modulate:a", 0.0, 0.2)
-	t.tween_callback(slash.queue_free)
 	return true
 
 func spawn_arrow(start_pos: Vector2, target_pos: Vector2, damage: int, is_charged: bool, weapon_name: String = "", stun_duration: float = 0.0):
@@ -2861,6 +2531,12 @@ func update_arrows(delta):
 						arrow.queue_free()
 						arrows.remove_at(i)
 						continue
+				
+				# --- TAMBAHKAN LOGIKA REVENER DI SINI ---
+				var shooter = arrow.get_meta("owner", null)
+				if is_instance_valid(player_melee) and shooter != null:
+					player_melee.track_revenger_attacker(shooter)
+				# ----------------------------------------
 				
 				if arrow.get_meta("proj_type", "") == "web":
 					Sfx.play("web_hit")
@@ -3743,7 +3419,7 @@ func update_minions(delta):
 				enemy.velocity.x = 0 # Diam dan menembak
 				if atk_timer <= 0:
 					# Tembak panah tembus tembok! (Parameter ke-5 = true)
-					spawn_enemy_projectile(enemy.global_position, player_pos, "arrow", int(enemy.get_meta("damage")), true, 320.0)
+					spawn_enemy_projectile(enemy.global_position, player_pos, "arrow", int(enemy.get_meta("damage")), true, 320.0, enemy)
 					atk_timer = 0.75
 				if dist < 128.0:
 					state = "flee"
@@ -3887,7 +3563,7 @@ func update_minions(delta):
 			if state == "rock_throw":
 				if sub_timer <= 0:
 					# Tembak batu
-					spawn_enemy_projectile(enemy.global_position, player_pos, "rock", int(enemy.get_meta("damage")), false, 320.0)
+					spawn_enemy_projectile(enemy.global_position, player_pos, "rock", int(enemy.get_meta("damage")), false, 320.0, enemy)
 					rocks += 1
 					enemy.set_meta("rocks_thrown", rocks)
 					
@@ -3912,7 +3588,7 @@ func update_minions(delta):
 				if sub_timer <= 0:
 					# Jatuhkan kerikil
 					var rx = randf_range(750, 1600) # X Acak
-					spawn_falling_gravel(rx, int(enemy.get_meta("damage") * 0.7))
+					spawn_falling_gravel(rx, int(enemy.get_meta("damage") * 0.7), enemy)
 					gravels += 1
 					enemy.set_meta("gravels_dropped", gravels)
 					
@@ -3955,7 +3631,7 @@ func update_minions(delta):
 				
 			# 3. LEMPAR BATU (Jarak > 8 blok & CD siap)
 			if dist > 128.0 and boulder_cd <= 0:
-				spawn_enemy_projectile(enemy.global_position, player_pos, "boulder", 15, false, 320.0)
+				spawn_enemy_projectile(enemy.global_position, player_pos, "boulder", 15, false, 320.0, enemy)
 				show_floating_text("BOULDER!", enemy.global_position + Vector2(0, -60), Color.CYAN)
 				boulder_cd = 6.0 # <--- Cooldown dinaikkan jadi 6 detik
 				
@@ -4007,12 +3683,12 @@ func update_minions(delta):
 			elif state == "enraged":
 				enemy.velocity.x = push_force # <--- Terapkan dorongan
 				if atk_timer <= 0:
-					spawn_enemy_projectile(enemy.global_position, player_pos, "arrow", 12, false, 320.0)
+					spawn_enemy_projectile(enemy.global_position, player_pos, "arrow", 12, false, 320.0, enemy)
 					atk_timer = 2.0
 			else:
 				enemy.velocity.x = push_force # <--- Terapkan dorongan
 				if atk_timer <= 0:
-					spawn_enemy_projectile(enemy.global_position, player_pos, "arrow", 12, false, 320.0)
+					spawn_enemy_projectile(enemy.global_position, player_pos, "arrow", 12, false, 320.0, enemy)
 					atk_timer = 2.0
 				if dist < 128.0: state = "flee"
 			enemy.set_meta("state", state)
@@ -4071,7 +3747,7 @@ func update_minions(delta):
 					
 			if atk_timer <= 0:
 				if dist > 192.0:
-					spawn_enemy_projectile(enemy.global_position, player_pos, "rock", 35, false, 320.0)
+					spawn_enemy_projectile(enemy.global_position, player_pos, "rock", 35, false, 320.0, enemy)
 					atk_timer = 2.0
 				elif tabrakan:
 					take_damage(enemy.get_meta("damage"))
@@ -4283,23 +3959,19 @@ func damage_enemy(enemy, amount, is_melee: bool = false, is_silent: bool = false
 func on_player_death_in_domain():
 	if is_player_dead: return
 	is_player_dead = true
+	
+	# --- RESET ARMOR (TETAP DI SINI) ---
 	crystal_armor_stacks = 0
-	sgs_hit_counter = 0
-	sgs_accelerate_stacks = 0
-	revenger_stacks = 0
-	revenger_target = null
-	revenger_timer = 0.0
-	conductor_charging = false
-	conductor_charge_timer = 0.0
-	conductor_tick_timer = 0.0
 	deep_cave_active = false
 	deep_cave_petrify_timer = 0.0
 	deep_cave_regen_timer = 0.0
 	deep_cave_cooldown = 0.0
-	hammer_charging = false
-	hammer_charge_timer = 0.0
-	stormjade_charging = false
-	stormjade_charge_timer = 0.0
+	# ------------------------------------
+	
+	# --- REFRACTOR: Reset semua state melee ---
+	if is_instance_valid(player_melee):
+		player_melee.reset()
+	# ------------------------------------------
 	
 	main_ref.lives = max(0, main_ref.lives - 1)
 	main_ref.update_hp_ui()
@@ -4321,9 +3993,9 @@ func on_player_death_in_domain():
 		
 	for e in enemies:
 		if is_instance_valid(e) and "boss" in e.get_meta("type"):
-			e.visible = false # Sembunyikan Bos
+			e.visible = false
 			e.velocity = Vector2.ZERO
-			e.set_meta("state", "idle") # Ubah state biar gak jalan-jalan
+			e.set_meta("state", "idle")
 			
 	# Buka pintu bos biar bisa masuk lagi
 	if has_node("BossDoorLock"):
@@ -4335,12 +4007,11 @@ func on_player_death_in_domain():
 	
 	if main_ref.lives > 0:
 		player_hp = main_ref.max_hp
-		clone_player.global_position = Vector2(-1900, -50) # Respawn di pintu masuk
+		clone_player.global_position = Vector2(-1900, -50)
 		clone_player.z_index = 0
 		clone_player.velocity = Vector2.ZERO
 		damage_cooldown = 2.0 
 		
-		# Reset transisi agar bisa masuk bos lagi
 		is_transitioning = false
 		
 		update_hud()
@@ -4353,7 +4024,7 @@ func on_player_death_in_domain():
 		close_domain()
 
 # Tambahkan max_distance: float = 9999.0 di parameter paling belakang
-func spawn_enemy_projectile(start_pos: Vector2, target_pos: Vector2, proj_type: String, dmg: int, pierce_wall: bool = false, max_distance: float = 9999.0):
+func spawn_enemy_projectile(start_pos: Vector2, target_pos: Vector2, proj_type: String, dmg: int, pierce_wall: bool = false, max_distance: float = 9999.0, owner: Node = null):
 	var proj = ColorRect.new()
 	proj.position = start_pos
 	proj.z_index = 15
@@ -4362,6 +4033,11 @@ func spawn_enemy_projectile(start_pos: Vector2, target_pos: Vector2, proj_type: 
 	proj.set_meta("damage", dmg)
 	proj.set_meta("pierce_wall", pierce_wall)
 	proj.set_meta("velocity", (target_pos - start_pos).normalized())
+	
+	# --- TAMBAHKAN 3 BARIS INI ---
+	if owner != null:
+		proj.set_meta("owner", owner) # Simpan siapa yang menembak
+	# ---------------------------
 	
 	# --- TAMBAHKAN 2 BARIS INI ---
 	proj.set_meta("spawn_pos", start_pos)
@@ -4424,7 +4100,8 @@ func spawn_thrown_web(start_pos: Vector2, is_sticky: bool = false):
 	add_child(web)
 	arrows.append(web)
 
-func spawn_falling_gravel(x_pos: float, dmg: int):
+# Tambahkan ', owner: Node = null' di parameter paling belakang
+func spawn_falling_gravel(x_pos: float, dmg: int, owner: Node = null):
 	var gravel = ColorRect.new()
 	gravel.position = Vector2(x_pos, -600) # Jatuh dari atap
 	gravel.size = Vector2(16, 16) 
@@ -4436,6 +4113,11 @@ func spawn_falling_gravel(x_pos: float, dmg: int):
 	gravel.set_meta("proj_type", "falling_gravel")
 	gravel.set_meta("velocity", Vector2(0, 800)) # Jatuh cepat
 	gravel.set_meta("life_timer", 3.0)
+	
+	# --- TAMBAHKAN 3 BARIS INI ---
+	if owner != null:
+		gravel.set_meta("owner", owner) # Simpan siapa yang menjatuhkan
+	# ---------------------------
 	
 	add_child(gravel)
 	arrows.append(gravel)
@@ -4496,95 +4178,10 @@ func take_damage(amount):
 	if damage_cooldown > 0: return
 	if amount <= 0: return  # Debuff (web dll) tidak bisa parry
 	
-	# --- GALAHAD PARRY COUNTER ---
-	if galahad_parry_active:
-		galahad_parry_active = false
-		damage_cooldown = 0.7
-		# --- SUARA PARRY SLASH BERHASIL ---
-		Sfx.play("parry_slash")
-		# ----------------------------------
-		show_floating_text("PARRIED!", clone_player.global_position + Vector2(0, -40), Color.GOLD)
-		
-		var _weapon = Global.hotbar_items[main_ref.selected_hotbar_index]
-		if _weapon == "Galahad Chimelin":
-			var _uid = Global.hotbar_uuids[main_ref.selected_hotbar_index]
-			var _stats = Global.get_effective_stats(_weapon, main_ref.item_data.get(_weapon, {}), _uid)
-			var _counter_dmg = int(_stats.get("damage", 65) * 1.75 * main_ref.buff_dmg_mult)
-			var _facing = sign(get_global_mouse_position().x - clone_player.global_position.x)
-			if _facing == 0: _facing = 1
-			
-			for _e in enemies.duplicate():
-				if not is_instance_valid(_e): continue
-				var _e_half_w = _e.get_meta("size", 16.0) / 2.0
-				var _dist = clone_player.global_position.distance_to(_e.global_position) - _e_half_w
-				if _dist > 128: continue
-				
-				var _dx = _e.global_position.x - clone_player.global_position.x
-				var _edge_left = _dx - _e_half_w
-				var _edge_right = _dx + _e_half_w
-				if _facing > 0 and _edge_right < -16: continue
-				if _facing < 0 and _edge_left > 16: continue
-				
-				var _ct = _e.get_meta("type")
-				var _dmg_left = _counter_dmg
-				if _ct == "cave_slime" and _e.get_meta("armor_hp", 0) > 0:
-					var _armor = _e.get_meta("armor_hp")
-					var _absorbed = min(_dmg_left, _armor)
-					_e.set_meta("armor_hp", _armor - _absorbed)
-					_e.set_meta("armor_regen_timer", 0.0)
-					_dmg_left -= _absorbed
-					show_floating_text(str(_absorbed) + " (Armor)", _e.global_position + Vector2(0, -60), Color.YELLOW)
-				
-				if _dmg_left > 0:
-					var _hp = _e.get_meta("hp") - _dmg_left
-					_e.set_meta("hp", _hp)
-					
-					# --- TAMBAHKAN INI ---
-					var _ename = _ct.to_lower().replace("_boss", "")
-					Sfx.play(_ename + "_hurt")
-					# ---------------------
-
-					var _bar = _e.get_meta("hp_bar", null)
-					if _bar: _bar.size.x = 30.0 * (float(max(_hp, 0)) / _e.get_meta("max_hp"))
-					if "boss" in _ct and is_instance_valid(boss_bar):
-						boss_bar.size.x = 400.0 * (float(max(_hp, 0)) / boss_max_hp)
-					show_floating_text(str(_dmg_left) + " PARRY!", _e.global_position + Vector2(0, -40), Color.GOLD)
-				else:
-					var _bar = _e.get_meta("hp_bar", null)
-					if _bar: _bar.size.x = 30.0 * (float(max(_e.get_meta("hp"), 0)) / _e.get_meta("max_hp"))
-				
-				var _kb_dir = sign(_e.global_position.x - clone_player.global_position.x)
-				if _kb_dir == 0: _kb_dir = _facing
-				_safe_knockback(_e, _kb_dir, 64)
-				if _e.has_meta("knockback_timer"):
-					_e.set_meta("knockback_timer", 1.0)
-				
-				if _e.get_meta("hp", 1) <= 0:
-					galahad_stacks = min(galahad_stacks + 1, 80)
-					show_floating_text("+" + str(galahad_stacks) + "% DMG", clone_player.global_position + Vector2(0, -60), Color.GOLD)
-					if "boss" in _ct:
-						show_floating_text("BOSS DEFEATED!", _e.global_position + Vector2(0, -60), Color.GOLD)
-						if is_instance_valid(boss_ui): boss_ui.visible = false
-						is_boss_defeated = true
-						spawn_boss_chest()
-					enemies.erase(_e)
-					if is_instance_valid(_e):
-						_e.queue_free()
-			
-			var _fan = ColorRect.new()
-			_fan.size = Vector2(128, 80)
-			if _facing > 0:
-				_fan.position = Vector2(clone_player.global_position.x, clone_player.global_position.y - 40)
-			else:
-				_fan.position = Vector2(clone_player.global_position.x - 128, clone_player.global_position.y - 40)
-			_fan.color = Color(1.0, 0.9, 0.3, 0.7)
-			_fan.z_index = 15
-			add_child(_fan)
-			var _t = create_tween()
-			_t.tween_property(_fan, "modulate:a", 0.0, 0.3)
-			_t.tween_callback(_fan.queue_free)
-		return
-	# -----------------------------
+	# --- REFRACTOR: Delegasi parry ke player_melee ---
+	if is_instance_valid(player_melee) and player_melee.handle_parry_counter(get_global_mouse_position()):
+		return  # Parry berhasil, stop semua logic damage
+	# -------------------------------------------------
 	
 	# --- DEEP CAVE ARMOR: invuln saat petrify ---
 	if deep_cave_active:
@@ -4610,16 +4207,14 @@ func take_damage(amount):
 	if Global.equipped_armor == "Crystal Armor":
 		crystal_armor_stacks = min(crystal_armor_stacks + 1, 10)
 		armor_dr += crystal_armor_stacks * 0.5
-		crystal_armor_timer = 7.0 # <--- RESET TIMER
+		crystal_armor_timer = 7.0
 		show_floating_text("Crystal Stack: " + str(crystal_armor_stacks) + "/10", clone_player.global_position + Vector2(0, -80), Color.CYAN)
 	
 	actual_dmg -= armor_dr
 	actual_dmg = max(1, int(actual_dmg))
 	player_hp = max(0, player_hp - actual_dmg)
 	damage_cooldown = 1.0
-	# --- SUARA PEMAIN KENA HIT ---
 	Sfx.play("player_hurt")
-	# -----------------------------
 	show_floating_text("-" + str(actual_dmg) + " HP", clone_player.global_position + Vector2(0,-40), Color.RED)
 	update_hud()
 	
@@ -4634,7 +4229,6 @@ func take_damage(amount):
 					_nearest_dist = _d
 					_nearest = _e
 		if _nearest != null:
-			# Thorns pre-mitigation (pakai amount raw)
 			var _reflect = max(1, int(amount * 0.20))
 			show_floating_text(str(_reflect) + " (Reflect)", _nearest.global_position + Vector2(0, -40), Color.CYAN)
 			damage_enemy(_nearest, _reflect, false)
@@ -4658,9 +4252,7 @@ func take_damage(amount):
 	# --------------------------------
 	
 	if player_hp <= 0:
-		# --- SUARA PEMAIN MATI ---
 		Sfx.play("player_die")
-		# -------------------------
 		on_player_death_in_domain()
 
 func bikin_ui_bos():
@@ -4981,15 +4573,10 @@ func reset_boss_room():
 	is_transitioning = false
 
 func _track_revenger_attacker(attacker):
-	if Global.hotbar_items[main_ref.selected_hotbar_index] != "Revenger Crystallinum": return
-	if not is_instance_valid(attacker): return
-	if revenger_target == attacker:
-		revenger_stacks = min(revenger_stacks + 1, 3)
-	else:
-		revenger_target = attacker
-		revenger_stacks = 1
-	revenger_timer = 5.0
-	show_floating_text("Revenge +" + str(revenger_stacks * 30) + "%", clone_player.global_position + Vector2(0, -100), Color.RED)
+	# --- REFRACTOR: Delegasi ke player_melee ---
+	if is_instance_valid(player_melee):
+		player_melee.track_revenger_attacker(attacker)
+	# -------------------------------------------
 
 func _notification(what):
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -5026,17 +4613,11 @@ func _change_hotbar_slot_domain(direction: int):
 	main_ref.selected_hotbar_index = _new_idx
 	
 	attack_cooldown = 0.0
-	sgs_hit_counter = 0
-	sgs_accelerate_stacks = 0
-	revenger_stacks = 0
-	revenger_target = null
-	conductor_charging = false
-	conductor_charge_timer = 0.0
-	conductor_tick_timer = 0.0
-	hammer_charging = false
-	hammer_charge_timer = 0.0
-	stormjade_charging = false
-	stormjade_charge_timer = 0.0
+	
+	# --- REFRACTOR: Panggil reset dari player_melee ---
+	if is_instance_valid(player_melee):
+		player_melee.reset()
+	# --------------------------------------------------
 	
 	update_hud()
 
