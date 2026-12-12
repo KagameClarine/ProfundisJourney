@@ -7,6 +7,7 @@ var can_enter_guild = false
 var can_talk_miner = false
 var can_open_ore_storage = false
 var can_open_weapon_storage = false
+var enemies: Array = []
 
 var ui_prompt: Label
 var ui_objective_label: Label
@@ -105,26 +106,9 @@ var swarmid_use_timer: float = 0.0
 var swarmid_exhausted_timer: float = 0.0
 var bounty_bow_stacks: int = 0
 var bounty_stack_timer: float = 0.0
-var sword_combo = 0
-var galahad_stacks = 0
-var galahad_parry_active = false
-var galahad_parry_cd = 0.0
 var minigun_shot_count = 0
 var crystal_armor_stacks = 0
 var crystal_armor_timer = 0.0
-# --- MELEE BLUEPRINT PASSIVES ---
-var sgs_hit_counter = 0            # Silver Gray Sword
-var sgs_accelerate_stacks = 0
-var revenger_target = null         # Revenger Crystallinum
-var revenger_stacks = 0
-var revenger_timer = 0.0
-var conductor_charge_timer = 0.0   # Golden Conductor
-var conductor_charging = false
-var conductor_tick_timer = 0.0
-var stormjade_charge_timer = 0.0   # Stormjade Cutter
-var stormjade_charging = false
-var hammer_charge_timer = 0.0      # Crystal Hammer
-var hammer_charging = false
 
 # --- ARMOR BLUEPRINT PASSIVES ---
 var deep_cave_petrify_timer = 0.0
@@ -132,14 +116,9 @@ var deep_cave_regen_timer = 0.0
 var deep_cave_cooldown = 0.0
 var deep_cave_active = false
 
-# --- VARIABEL DoT DUMMY ---
-var dummy_poison_dmg = 0
-var dummy_poison_tick = 0.0
-var dummy_poison_rem = 0
-
-var dummy_bleed_dmg = 0
-var dummy_bleed_tick = 0.0
-var dummy_bleed_rem = 0
+var dummy_regen_timer = 0.0
+var main_ref: Node = null
+var player_melee: Node = null
 
 # --- SISTEM JUAL BELI ---
 var is_selling_ui_open = false
@@ -534,6 +513,23 @@ func _ready():
 				Global.post_t3_cutscene_step = 0
 				Global.save_game()
 				update_objective_ui()
+	
+	# --- SETUP PLAYER MELEE SYSTEM ---
+	main_ref = self
+	player_melee = preload("res://player_melee.gd").new()
+	$Player.add_child(player_melee)
+	player_melee.setup(self)
+	# -----------------------------------
+	
+	# --- SETUP DUMMY SEBAGAI "MUSUH ABADI" ---
+	if is_instance_valid(dummy_node):
+		dummy_node.set_meta("hp", 99999)
+		dummy_node.set_meta("max_hp", 99999)
+		dummy_node.set_meta("type", "dummy")
+		dummy_node.set_meta("size", 32.0)
+		dummy_node.set_meta("size_h", 64.0)
+		enemies = [dummy_node]
+	# ------------------------------------------
 		
 func update_objective_ui():
 	if not is_instance_valid(ui_objective_label): return
@@ -731,29 +727,6 @@ func _process(delta):
 	
 	if home_attack_cooldown > 0:
 		home_attack_cooldown -= delta
-	
-	# --- GOLDEN CONDUCTOR: charge tick ---
-	if conductor_charging:
-		conductor_charge_timer += delta
-		conductor_tick_timer += delta
-		if conductor_tick_timer >= 0.5:
-			conductor_tick_timer = 0.0
-			if is_instance_valid(dummy_node) and player.global_position.distance_to(dummy_node.global_position) < 64.0:
-				var _tick_dmg = int(54 * 0.05)
-				combat_dmg_total += _tick_dmg
-				combat_hits += 1
-				idle_timer = 0.0
-				show_floating_text(str(_tick_dmg), dummy_node.global_position + Vector2(0, -60), Color.YELLOW)
-	
-	# --- HAMMER & STORMJADE CHARGE TICK (FIX) ---
-	if hammer_charging:
-		hammer_charge_timer += delta
-	if stormjade_charging:
-		stormjade_charge_timer += delta
-		
-	# --- TIMERS (Armor, Parry, Revenger, Crystal) ---
-	if galahad_parry_cd > 0:
-		galahad_parry_cd -= delta
 		
 	if deep_cave_cooldown > 0:
 		deep_cave_cooldown -= delta
@@ -770,112 +743,92 @@ func _process(delta):
 			player.set_physics_process(true)
 			show_floating_text("RECOVERED!", player.global_position + Vector2(0, -60), Color.GREEN)
 			
-	if revenger_timer > 0:
-		revenger_timer -= delta
-		if revenger_timer <= 0:
-			revenger_stacks = 0
-			revenger_target = null
-			
 	if crystal_armor_timer > 0:
 		crystal_armor_timer -= delta
 		if crystal_armor_timer <= 0:
 			crystal_armor_stacks = 0
-	
-	# --- TICKER POISON & BLEED DUMMY ---
-	if dummy_poison_dmg > 0:
-		dummy_poison_tick += delta
-		if dummy_poison_tick >= 1.0:
-			dummy_poison_tick -= 1.0
-			dummy_poison_rem -= 1
-			combat_dmg_total += dummy_poison_dmg
-			combat_hits += 1
-			idle_timer = 0.0
-			show_floating_text(str(dummy_poison_dmg), dummy_node.global_position + Vector2(0, -80), Color.GREEN)
-			if dummy_poison_rem <= 0:
-				dummy_poison_dmg = 0
+
+	# --- UPDATE MELEE TIMERS ---
+	if is_instance_valid(player_melee):
+		player_melee.update_timers(delta)
+	# -----------------------------
+	# --- REGEN DUMMY 1000 HP/DETIK (DEBUG) ---
+	if is_instance_valid(dummy_node):
+		var current_hp = dummy_node.get_meta("hp", 99999)
+		var max_hp = dummy_node.get_meta("max_hp", 99999)
+		current_hp += 1000.0 * delta
+		if current_hp > max_hp:
+			current_hp = max_hp
+		dummy_node.set_meta("hp", current_hp)
+
+	# --- TICKER POISON & BLEED DUMMY (BACA DARI META) ---
+	if is_instance_valid(dummy_node):
+		# POISON
+		if dummy_node.has_meta("poison_dmg"):
+			var _poison_dmg = dummy_node.get_meta("poison_dmg")
+			var _poison_tick = dummy_node.get_meta("poison_tick", 0.0)
+			var _poison_rem = dummy_node.get_meta("poison_rem", 0)
+			
+			_poison_tick += delta
+			if _poison_tick >= 1.0:
+				_poison_tick -= 1.0
+				_poison_rem -= 1
 				
-	if dummy_bleed_dmg > 0:
-		dummy_bleed_tick += delta
-		if dummy_bleed_tick >= 1.0:
-			dummy_bleed_tick -= 1.0
-			dummy_bleed_rem -= 1
-			combat_dmg_total += dummy_bleed_dmg
-			combat_hits += 1
-			idle_timer = 0.0
-			show_floating_text(str(dummy_bleed_dmg), dummy_node.global_position + Vector2(0, -80), Color.RED)
-			if dummy_bleed_rem <= 0:
-				dummy_bleed_dmg = 0
+				var current_hp = dummy_node.get_meta("hp") - _poison_dmg
+				dummy_node.set_meta("hp", current_hp)
+				
+				combat_dmg_total += _poison_dmg
+				combat_hits += 1
+				idle_timer = 0.0
+				show_floating_text(str(_poison_dmg) + " (Poison)", dummy_node.global_position + Vector2(0, -120), Color.GREEN)
+				
+				if _poison_rem <= 0:
+					dummy_node.remove_meta("poison_dmg")
+					dummy_node.remove_meta("poison_tick")
+					dummy_node.remove_meta("poison_rem")
+				else:
+					dummy_node.set_meta("poison_tick", _poison_tick)
+					dummy_node.set_meta("poison_rem", _poison_rem)
+		
+		# BLEED
+		if dummy_node.has_meta("bleed_dmg"):
+			var _bleed_dmg = dummy_node.get_meta("bleed_dmg")
+			var _bleed_tick = dummy_node.get_meta("bleed_tick", 0.0)
+			var _bleed_rem = dummy_node.get_meta("bleed_rem", 0)
+			
+			_bleed_tick += delta
+			if _bleed_tick >= 1.0:
+				_bleed_tick -= 1.0
+				_bleed_rem -= 1
+				
+				var current_hp = dummy_node.get_meta("hp") - _bleed_dmg
+				dummy_node.set_meta("hp", current_hp)
+				
+				combat_dmg_total += _bleed_dmg
+				combat_hits += 1
+				idle_timer = 0.0
+				show_floating_text(str(_bleed_dmg) + " (Bleed)", dummy_node.global_position + Vector2(0, -120), Color.RED)
+				
+				if _bleed_rem <= 0:
+					dummy_node.remove_meta("bleed_dmg")
+					dummy_node.remove_meta("bleed_tick")
+					dummy_node.remove_meta("bleed_rem")
+				else:
+					dummy_node.set_meta("bleed_tick", _bleed_tick)
+					dummy_node.set_meta("bleed_rem", _bleed_rem)
+	# ---------------------------------------------------
 
 	# --- LOGIKA PLAYER NYERANG DUMMY ---
 	if not is_inventory_open and not is_forge_open and not is_smelt_open and not is_selling_ui_open and not is_storage_ui_open:
 		var _held_check = Global.hotbar_items[selected_home_slot]
 		
 		if _held_check == "Golden Conductor":
-			if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-				if not conductor_charging:
-					conductor_charging = true
-					conductor_charge_timer = 0.0
-					conductor_tick_timer = 0.0
-			else:
-				if conductor_charging:
-					if conductor_charge_timer >= 3.0:
-						# === EXPLOSION ke arah mouse (visual sama seperti dungeon) ===
-						var _explosion_dmg = int(54 * 1.7)
-						var _dir_x = sign(get_global_mouse_position().x - player.global_position.x)
-						if _dir_x == 0: _dir_x = 1
-						var _player_bottom = player.global_position.y + 32
-						var _max_dist = 128.0
-						
-						# Damage dummy
-						if is_instance_valid(dummy_node):
-							var _dummy_bottom = dummy_node.global_position.y + 40  # dummy body extends -80 to 0
-							var _dx = dummy_node.global_position.x - player.global_position.x
-							var _in_x = (_dir_x > 0 and _dx >= -16 and _dx <= _max_dist + 16) or (_dir_x < 0 and _dx <= 16 and _dx >= -_max_dist - 16)
-							var _in_y = abs(_dummy_bottom - _player_bottom) < 60  # dummy lebih besar
-							if _in_x and _in_y:
-								combat_dmg_total += _explosion_dmg
-								combat_hits += 1
-								idle_timer = 0.0
-								show_floating_text(str(_explosion_dmg), dummy_node.global_position + Vector2(0, -100), Color.ORANGE)
-								var _dt = create_tween()
-								_dt.tween_property(dummy_node, "position:x", dummy_node.position.x + 20, 0.05)
-								_dt.tween_property(dummy_node, "position:x", dummy_node.position.x, 0.1)
-						
-						# Visual garis horizontal
-						var _exp = ColorRect.new()
-						_exp.size = Vector2(_max_dist, 24)
-						if _dir_x > 0:
-							_exp.position = Vector2(player.global_position.x, _player_bottom - 24)
-						else:
-							_exp.position = Vector2(player.global_position.x - _max_dist, _player_bottom - 24)
-						_exp.color = Color(1.0, 0.8, 0.2, 0.8)
-						_exp.z_index = 15
-						add_child(_exp)
-						var _t = create_tween()
-						_t.tween_property(_exp, "modulate:a", 0.0, 0.3)
-						_t.tween_callback(_exp.queue_free)
-						
-						home_attack_cooldown = 1.0
-					else:
-						if home_attack_cooldown <= 0:
-							if is_instance_valid(dummy_node) and player.global_position.distance_to(dummy_node.global_position) < 200.0:
-								test_dummy_attack(false)
-							home_attack_cooldown = 1.0
-					conductor_charging = false
-					conductor_charge_timer = 0.0
-					conductor_tick_timer = 0.0
-			# Charge tick
-			if conductor_charging:
-				conductor_charge_timer += delta
-				conductor_tick_timer += delta
-				if conductor_tick_timer >= 0.5:
-					conductor_tick_timer = 0.0
-					if is_instance_valid(dummy_node) and player.global_position.distance_to(dummy_node.global_position) < 64.0:
-						var _tick_dmg = int(54 * 0.05)
-						combat_dmg_total += _tick_dmg
-						combat_hits += 1
-						idle_timer = 0.0
-						show_floating_text(str(_tick_dmg), dummy_node.global_position + Vector2(0, -60), Color.YELLOW)
+			# Conductor charge pakai klik KANAN, bukan kiri!
+			# Logic charge sudah di-handle di _input() untuk klik kanan
+			# Di sini cuma handle basic attack (klik kiri)
+			if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and home_attack_cooldown <= 0:
+				if is_instance_valid(dummy_node) and player.global_position.distance_to(dummy_node.global_position) < 200.0:
+					test_dummy_attack(false)
 			return
 			
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and home_attack_cooldown <= 0:
@@ -912,30 +865,16 @@ func _process(delta):
 					show_floating_text("Crystal Stack: " + str(crystal_armor_stacks) + "/10", player.global_position + Vector2(0, -80), Color.CYAN)
 
 				var final_dmg = max(1, 20 - armor_dr)
-				if galahad_parry_active:
-					show_floating_text("PARRIED!", player.global_position + Vector2(0, -40), Color.GOLD)
-					galahad_parry_active = false
-					final_dmg = 0
-					if is_instance_valid(dummy_node):
-						var _counter_dmg = int(65 * 1.75)
-						combat_dmg_total += _counter_dmg
-						combat_hits += 1
-						idle_timer = 0.0
-						show_floating_text(str(_counter_dmg) + " PARRY!", dummy_node.global_position + Vector2(0, -100), Color.GOLD)
-						var _kb = sign(dummy_node.global_position.x - player.global_position.x)
-						if _kb == 0: _kb = 1
-						var _base_x = dummy_node.position.x
-						var _t = create_tween()
-						_t.tween_property(dummy_node, "position:x", _base_x + _kb * 64, 0.1)
 				
-				if final_dmg > 0 and Global.hotbar_items[selected_home_slot] == "Revenger Crystallinum":
-					if revenger_target == dummy_node:
-						revenger_stacks = min(revenger_stacks + 1, 3)
-					else:
-						revenger_target = dummy_node
-						revenger_stacks = 1
-					revenger_timer = 5.0
-					show_floating_text("Revenge +" + str(revenger_stacks * 30) + "%", player.global_position + Vector2(0, -100), Color.RED)
+				# --- GALAHAD PARRY COUNTER ---
+				if is_instance_valid(player_melee) and player_melee.handle_parry_counter(get_global_mouse_position()):
+					final_dmg = 0
+				# --------------------------------
+				
+				# --- REVENGER TRACKING ---
+				if final_dmg > 0 and is_instance_valid(player_melee):
+					player_melee.track_revenger_attacker(dummy_node)
+				# -----------------------------
 				
 				Global.current_hp -= final_dmg
 				show_floating_text("-" + str(final_dmg) + " HP", player.global_position + Vector2(0, -50), Color.RED)
@@ -1147,18 +1086,8 @@ func _input(event):
 			var _new_slot = event.keycode - KEY_1
 			if _new_slot != selected_home_slot:
 				selected_home_slot = _new_slot
-				sgs_hit_counter = 0
-				sgs_accelerate_stacks = 0
-				revenger_stacks = 0
-				revenger_target = null
-				revenger_timer = 0.0
-				conductor_charging = false
-				conductor_charge_timer = 0.0
-				conductor_tick_timer = 0.0
-				hammer_charging = false
-				hammer_charge_timer = 0.0
-				stormjade_charging = false
-				stormjade_charge_timer = 0.0
+				if is_instance_valid(player_melee):
+					player_melee.reset()
 			update_hotbar_ui()
 			
 		if event.keycode == KEY_E:
@@ -1381,18 +1310,9 @@ func _input(event):
 				if held in ["Bow", "Iron Bow", "Hunter Bow", "Mourning Bow", "Marble Slingshot", "Explosive Crossbow", "Heretic Staff", "Ricochet Bow", "Sticky Crossbow"]:
 					is_charging_home_bow = true
 					show_floating_text("Charging...", player.global_position, Color.CYAN)
-				elif held == "Galahad Chimelin" and galahad_parry_cd <= 0.0:
-					galahad_parry_active = true
-					galahad_parry_cd = 3.0
-					show_floating_text("PARRY!", player.global_position, Color.GOLD)
-					await get_tree().create_timer(0.5).timeout
-					galahad_parry_active = false
-				elif held == "Crystal Hammer":
-					hammer_charging = true
-					hammer_charge_timer = 0.0
-				elif held == "Stormjade Cutter":
-					stormjade_charging = true
-					stormjade_charge_timer = 0.0
+				elif held in ["Galahad Chimelin", "Crystal Hammer", "Stormjade Cutter", "Golden Conductor"]:
+					if is_instance_valid(player_melee):
+						player_melee.start_melee_charge(held)
 
 		# --- LOGIKA STORAGE (ORE / WEAPON / MATERIAL) ---
 		if is_storage_ui_open:
@@ -1590,50 +1510,16 @@ func _input(event):
 				test_dummy_attack(true)
 		
 		# --- CRYSTAL HAMMER: charge release ---
-		if event.button_index == MOUSE_BUTTON_RIGHT and hammer_charging:
-			hammer_charging = false
-			if hammer_charge_timer >= 2.0:
-				# Stun attack
-				if is_instance_valid(dummy_node) and player.global_position.distance_to(dummy_node.global_position) < 200.0:
-					var _stun_dmg = int(48 * 1.0)
-					combat_dmg_total += _stun_dmg
-					combat_hits += 1
-					idle_timer = 0.0
-					show_floating_text(str(_stun_dmg) + " STUN!", dummy_node.global_position + Vector2(0, -100), Color.CYAN)
-					var _t = create_tween()
-					_t.tween_property(dummy_node, "position:x", dummy_node.position.x + 15, 0.05)
-					_t.tween_property(dummy_node, "position:x", dummy_node.position.x, 0.1)
-				home_attack_cooldown = 1.0
-			else:
-				# Normal attack
-				if home_attack_cooldown <= 0:
-					test_dummy_attack(false)
-			hammer_charge_timer = 0.0
+		if event.button_index == MOUSE_BUTTON_RIGHT and is_instance_valid(player_melee) and player_melee.hammer_charging:
+			player_melee.handle_charge_release("Crystal Hammer", get_global_mouse_position())
 
 		# --- STORMJADE: charge release ---
-		if event.button_index == MOUSE_BUTTON_RIGHT and stormjade_charging:
-			stormjade_charging = false
-			if stormjade_charge_timer >= 3.0:
-				# DASH
-				var _dir = (get_global_mouse_position() - player.global_position).normalized()
-				var _end = player.global_position + _dir * 128.0
-				var _dash_rect = Rect2(player.global_position, _end - player.global_position)
-				_dash_rect = _dash_rect.abs().grow(30.0)
-				
-				# Damage (single dummy di home)
-				var _base_dmg = int(25 * 1.5)
-				if is_instance_valid(dummy_node) and _dash_rect.has_point(dummy_node.global_position):
-					combat_dmg_total += _base_dmg
-					combat_hits += 1
-					idle_timer = 0.0
-					show_floating_text(str(_base_dmg), dummy_node.global_position + Vector2(0, -80), Color.GREEN)
-				
-				player.global_position = _end
-				home_attack_cooldown = 1.0
-			else:
-				if home_attack_cooldown <= 0:
-					test_dummy_attack(false)
-			stormjade_charge_timer = 0.0
+		if event.button_index == MOUSE_BUTTON_RIGHT and is_instance_valid(player_melee) and player_melee.stormjade_charging:
+			player_melee.handle_charge_release("Stormjade Cutter", get_global_mouse_position())
+
+		# --- GOLDEN CONDUCTOR: charge release ---
+		if event.button_index == MOUSE_BUTTON_RIGHT and is_instance_valid(player_melee) and player_melee.conductor_charging:
+			player_melee.handle_charge_release("Golden Conductor", get_global_mouse_position())
 
 # ==========================================
 # FUNGSI JUAL BELI (MINER)
@@ -3899,9 +3785,21 @@ func spawn_testing_area():
 
 func test_dummy_attack(is_charge = false):
 	var weapon = Global.hotbar_items[selected_home_slot]
+	
+	# --- CEK CHAINSAW EXHAUSTED ---
+	if weapon == "Maniacal Chainsaw" and is_instance_valid(player_melee):
+		if player_melee.chainsaw_exhausted_timer > 0:
+			return  # Tidak bisa attack saat exhausted
+	# ---------------------------------
 	var weapon_uuid = Global.hotbar_uuids[selected_home_slot]
 	var item_stats = Global.get_effective_stats(weapon, item_data.get(weapon, {}), weapon_uuid)
 	if weapon == null: weapon = "Fist"
+	
+	# --- CEK CHAINSAW EXHAUSTED ---
+	if weapon == "Maniacal Chainsaw" and is_instance_valid(player_melee):
+		if player_melee.chainsaw_exhausted_timer > 0:
+			return  # Tidak bisa attack saat exhausted
+	# ---------------------------------
 	
 	var dmg = item_stats.get("damage", 0)
 	
@@ -3950,16 +3848,6 @@ func test_dummy_attack(is_charge = false):
 	if base_atk_speed <= 0: base_atk_speed = 0.5 # Jaga-jaga kalau 0
 	home_attack_cooldown = base_atk_speed
 	# ---------------------------------------------------------
-	
-	# --- SILVER GRAY SWORD: Accelerate speed bonus ---
-	if weapon == "Silver Gray Sword" and sgs_accelerate_stacks > 0:
-		home_attack_cooldown = home_attack_cooldown / (1.0 + sgs_accelerate_stacks * 0.10)
-	# ------------------------------------------------
-
-	# --- REVENGER: check stack target ---
-	if weapon == "Revenger Crystallinum" and revenger_target == dummy_node and revenger_stacks > 0:
-		dmg = int(dmg * (1.0 + revenger_stacks * 0.30))
-	# ------------------------------------
 
 	# --- HERETIC STAFF: hitscan magic beam ---
 	if weapon == "Heretic Staff":
@@ -4129,88 +4017,11 @@ func test_dummy_attack(is_charge = false):
 			_pt.tween_property(player, "global_position", _end_pos, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 			_pt.tween_callback(player.set_physics_process.bind(true))
 	else:
-				# --- SHARDING SWORD: magic vuln stack ---
-		if item_data.get(weapon, {}).get("weapon_type") == "Magic Damage":
-			var _mv = dummy_node.get_meta("magic_vuln", 0.0) if dummy_node.has_meta("magic_vuln") else 0.0
-			if _mv > 0.0:
-				dmg = int(dmg * (1.0 + _mv))
-		if weapon == "Sharding Sword":
-			var _cv = dummy_node.get_meta("magic_vuln", 0.0) if dummy_node.has_meta("magic_vuln") else 0.0
-			dummy_node.set_meta("magic_vuln", min(_cv + 0.2, 1.0))
-			show_floating_text("Magic Vuln +20%", dummy_node.global_position + Vector2(0, -130), Color.PURPLE)
-		
-		# --- GALAHAD: +1% dmg per stack (home: stack per hit for testing) ---
-		if weapon == "Galahad Chimelin":
-			dmg = int(dmg * (1.0 + galahad_stacks * 0.01))
-			galahad_stacks = min(galahad_stacks + 1, 80)
-			show_floating_text("+" + str(galahad_stacks) + "% DMG", dummy_node.global_position + Vector2(0, -130), Color.GOLD)
-		
-		# --- CRYSTAL MINIGUN: boulder every 10th shot ---
-		if weapon == "Crystal Minigun":
-			minigun_shot_count += 1
-			if minigun_shot_count >= 10:
-				minigun_shot_count = 0
-				spawn_practice_boulder(int(dmg * 1.3))
-		
-		# --- SILVER GRAY SWORD: Accelerate stack ---
-		if weapon == "Silver Gray Sword":
-			sgs_hit_counter += 1
-			if sgs_hit_counter >= 5:
-				sgs_hit_counter = 0
-				if sgs_accelerate_stacks < 5:
-					sgs_accelerate_stacks += 1
-					show_floating_text("Accelerate " + str(sgs_accelerate_stacks) + "/5", dummy_node.global_position + Vector2(0, -130), Color.CYAN)
-		# -------------------------------------------
-		
-		# --- PASSIVE IRON SWORD ---
-		if weapon == "Iron Sword":
-			sword_combo += 1
-			if sword_combo >= 3:
-				dmg = int(dmg * 1.2) 
-				sword_combo = 0 
-				show_floating_text("PASSIVE!", dummy_node.global_position + Vector2(0, -110), Color.GOLD)
-		else:
-			sword_combo = 0
-		# ---------------------------
-		
-		# --- BLEED VULNERABILITY ---
-		if dummy_bleed_dmg > 0:
-			dmg = int(dmg * 1.15)
-		# ---------------------------
-		
-		# --- POISON (MENACING DAGGER) 30% chance ---
-		if weapon == "Menacing Dagger" and randf() < 0.3:
-			dummy_poison_dmg = max(1, int(dmg * 0.25))
-			dummy_poison_rem = 5
-			dummy_poison_tick = 0.0
-			show_floating_text("POISON!", dummy_node.global_position + Vector2(0, -110), Color.GREEN)
-		# --------------------------------------------
-		
-		# --- BLEED (MANIACAL CHAINSAW) 40% chance ---
-		if weapon == "Maniacal Chainsaw" and randf() < 0.4:
-			dummy_bleed_dmg = max(1, int(dmg * 0.15))
-			dummy_bleed_rem = 5
-			dummy_bleed_tick = 0.0
-			show_floating_text("BLEED!", dummy_node.global_position + Vector2(0, -110), Color.RED)
-		# --------------------------------------------
-		
-		# --- TERRIFIED (HERETIC STAFF) 70% chance ---
-		if weapon == "Heretic Staff" and randf() < 0.7:
-			show_floating_text("TERRIFIED!", dummy_node.global_position + Vector2(0, -110), Color.PURPLE)
-		# --------------------------------------------
-		
-		# --- CATAT DAMAGE UNTUK DPS ---
-		combat_dmg_total += dmg
-		combat_hits += 1
-		if combat_hits == 1: combat_timer = 0.0 
-		idle_timer = 0.0
-		# ------------------------------
-		
-		show_floating_text(str(dmg), dummy_node.global_position + Vector2(0, -80), Color.YELLOW)
-		
-		var tween = create_tween()
-		tween.tween_property(dummy_node, "position:x", dummy_node.position.x + 10, 0.05)
-		tween.tween_property(dummy_node, "position:x", dummy_node.position.x, 0.1)
+		# --- MELEE WEAPONS: Delegate to player_melee.gd ---
+		if is_instance_valid(player_melee) and is_instance_valid(dummy_node):
+			if player.global_position.distance_to(dummy_node.global_position) < 200.0:
+				player_melee.try_melee_attack(get_global_mouse_position(), weapon, item_stats)
+		# -------------------------------------------------
 
 # --- FUNGSI BARU BUAT ANIMASI PANAH ---
 func spawn_practice_arrow(target_pos, dmg):
@@ -4832,3 +4643,27 @@ func close_music_player_ui():
 	is_music_player_open = false
 	music_player_panel.visible = false
 	player.set_physics_process(true)
+
+# --- FUNGSI: DAMAGE ENEMY (VERSI DUMMY) ---
+func damage_enemy(enemy, amount, is_melee: bool = false):
+	if not is_instance_valid(enemy): return
+	if enemy.get_meta("type") != "dummy": return
+	
+	# 1. Kurangi HP dummy
+	var hp = enemy.get_meta("hp") - amount
+	enemy.set_meta("hp", hp)
+	
+	# 2. Animasi goyang dummy
+	var tween = create_tween()
+	tween.tween_property(enemy, "position:x", enemy.position.x + 10, 0.05)
+	tween.tween_property(enemy, "position:x", enemy.position.x, 0.1)
+	
+	# 3. Update DPS Meter
+	combat_dmg_total += amount
+	combat_hits += 1
+	if combat_hits == 1: combat_timer = 0.0
+	idle_timer = 0.0
+	
+	# 4. Tampilkan damage number
+	show_floating_text(str(amount), enemy.global_position + Vector2(0, -80), Color.YELLOW)
+# ------------------------------------------
